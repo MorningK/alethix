@@ -14,11 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
 from app.models.agent import Answer
 from app.models.agent import Citation as CitationORM
+from app.models.base import utcnow
 from app.models.document import Document
 from app.models.session import Message, Session
 from app.schemas.common import Page
 from app.schemas.document import Citation as CitationDTO
-from app.schemas.session import MessageItem, SessionCreateRequest, SessionResponse
+from app.schemas.session import (
+    DeleteSessionResponse,
+    MessageItem,
+    SessionCreateRequest,
+    SessionResponse,
+    SessionSummary,
+)
 
 
 def _normalize_document_ids(document_ids: list[str], max_count: int = 20) -> list[str]:
@@ -89,6 +96,73 @@ async def create_session(
         message_count=chat_session.message_count,
         created_at=getattr(chat_session, "created_at", None),
     )
+
+
+async def list_sessions(
+    *,
+    user_id: str,
+    db: AsyncSession,
+    page: int = 1,
+    page_size: int = 20,
+) -> Page[SessionSummary]:
+    """列出当前用户未删除会话（API-9），按更新时间倒序。"""
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise ApiError(ERR_SESSION_PARAM, "分页参数超出范围", status=400)
+
+    conditions = (Session.user_id == user_id, Session.deleted_at.is_(None))
+    total = int(await db.scalar(select(func.count()).select_from(Session).where(*conditions)) or 0)
+    last_message = (
+        select(Message.content)
+        .where(Message.session_id == Session.id)
+        .order_by(Message.seq.desc())
+        .limit(1)
+        .scalar_subquery()
+        .label("last_message")
+    )
+    rows = await db.execute(
+        select(Session, last_message)
+        .where(*conditions)
+        .order_by(Session.updated_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = [
+        SessionSummary(
+            session_id=str(row[0].id),
+            title=row[0].title,
+            default_document_ids=list(row[0].default_document_ids or []),
+            message_count=row[0].message_count,
+            created_at=getattr(row[0], "created_at", None),
+            updated_at=getattr(row[0], "updated_at", None),
+            last_message=row[1],
+        )
+        for row in rows.all()
+    ]
+    return Page[SessionSummary](items=items, total=total, page=page, page_size=page_size)
+
+
+async def delete_session(
+    *, session_id: str, user_id: str, db: AsyncSession
+) -> DeleteSessionResponse:
+    """软删会话（API-10）。历史消息与问答记录保留，问答入口已过滤 deleted_at。"""
+    try:
+        normalized = str(uuid.UUID(str(session_id)))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ApiError(ERR_SESSION_PARAM, "session_id 不是合法 UUID", status=400) from exc
+
+    result = await db.execute(
+        select(Session).where(
+            Session.id == normalized,
+            Session.user_id == user_id,
+            Session.deleted_at.is_(None),
+        )
+    )
+    chat_session = result.scalar_one_or_none()
+    if chat_session is None:
+        raise ApiError(ERR_SESSION_NOT_FOUND, "会话不存在", status=404)
+    chat_session.deleted_at = utcnow()
+    await db.commit()
+    return DeleteSessionResponse(session_id=normalized)
 
 
 async def list_messages(

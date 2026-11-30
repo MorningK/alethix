@@ -140,6 +140,8 @@ Tailwind v4 与 v3 的机制完全不同，实现时必须注意：
 | 同步问答（兜底 / 评测） | [API-6](./05-api-spec.md#api-6-post-ask) `POST /ask` | SSE 不可用或需一次性拿全量轨迹时使用 |
 | **流式问答（主链路）** | [API-7](./05-api-spec.md#api-7-post-askstream) `POST /ask/stream` | 见 [§2.3](#23-sse-接入的四条硬性要求) |
 | 加载会话历史 | [API-8](./05-api-spec.md#api-8-get-sessionssession_idmessages) `GET /sessions/{id}/messages` | 按时间正序；每条 assistant 消息自带 `citations` |
+| 会话列表 / 切换 | [API-9](./05-api-spec.md#api-9-get-sessions) `GET /sessions` | 按更新时间倒序；`last_message` 作为列表摘要；切换前中止上一会话流 |
+| 删除会话 | [API-10](./05-api-spec.md#api-10-delete-sessionssession_id) `DELETE /sessions/{id}` | 二次确认；删除当前会话时清空本地状态并返回 `/chat` |
 
 **统一请求约定**
 
@@ -873,6 +875,8 @@ server: {
 | **F5** 打磨与联调 | 空态 / 加载 / 失败态补全；错误码中文提示全覆盖；响应式与视觉走查；端到端联调与回归 | 3 天 | 可交付版本 | 全部错误码有对应提示；无文档 / 无会话 / 无引用均有空态；与后端联调通过全部验收用例 |
 
 **合计：19 个工作日 ≈ 4 周（1 名前端）**
+
+> 当前状态（2026-11-30）：F1 ~ F5 均已完成。F4 补齐了会话列表、切换与软删；F5 完成错误码提示、空态、响应式与端到端走查，浏览器验证覆盖 1440px 与 390px 视口。
 
 与后端的关键路径关系：
 

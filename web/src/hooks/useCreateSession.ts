@@ -13,7 +13,8 @@ export function useCreateSession() {
     mutationFn: () => createSession({ title: '新调研会话' }),
     onSuccess: (session) => {
       setCurrentSession(session);
-      queryClient.invalidateQueries({ queryKey: ['messages', session.session_id] });
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['messages', session.session_id] });
       navigate(`/chat/${session.session_id}`);
     },
     onError: (error) => console.error('[session] 创建会话失败', error),

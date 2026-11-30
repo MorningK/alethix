@@ -134,10 +134,11 @@ def create_app() -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # 统一错误响应（prd/05-api-spec.md §1.5）：默认映射 4001001，
-        # API-1 按契约使用 4004001；其他路由行为保持不变。
+        # 会话路由按契约使用 4004001；其他路由行为保持不变。
+        session_path = request.url.path.rstrip("/")
         code = (
             ERR_SESSION_PARAM
-            if request.url.path.rstrip("/") == "/api/v1/sessions"
+            if session_path == "/api/v1/sessions" or session_path.startswith("/api/v1/sessions/")
             else ERR_DOC_PARAM
         )
         return JSONResponse(

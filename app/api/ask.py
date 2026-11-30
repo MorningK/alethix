@@ -28,7 +28,7 @@ from app.core.errors import (
 from app.core.logging import get_logger, safe_extra, trace_id_var
 from app.models.agent import AgentRun
 from app.schemas.ask import AskRequest, AskResponse
-from app.services import agent_service, ask_service, sse_event_service
+from app.services import agent_service, ask_service, observability_service, sse_event_service
 from app.services.sse_event_service import EventRecord
 
 router = APIRouter(tags=["ask"])
@@ -202,6 +202,16 @@ async def ask_stream(
             )
             await ask_service.persist_research(
                 research=research, prepared=prepared, user_id=user_id, db=db
+            )
+            observability_service.emit_agent_run_metric(
+                agent_run_id=agent_run_id,
+                status="done",
+                stop_reason=research.stop_reason,
+                duration_ms=research.duration_ms,
+                iteration_count=len(research.iterations),
+                citation_filtered_count=research.citation_filtered_count,
+                fallback_count=research.fallback_count,
+                token_used=research.token_used,
             )
             await publish(
                 "final_answer",

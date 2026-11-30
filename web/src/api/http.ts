@@ -59,7 +59,12 @@ http.interceptors.response.use(
       code: payload?.code ?? 'UNKNOWN',
       status: error.response?.status ?? 0,
       traceId: payload?.trace_id,
-      details: payload?.details,
+      details: {
+        ...payload?.details,
+        ...(error.response?.headers?.['retry-after']
+          ? { retry_after: Number(error.response.headers['retry-after']) }
+          : {}),
+      },
     });
     console.error('[api]', apiError.code, apiError.message, apiError.traceId ?? '');
     return Promise.reject(apiError);

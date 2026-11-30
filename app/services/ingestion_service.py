@@ -28,7 +28,7 @@ from app.core.logging import get_logger, safe_extra
 from app.db import postgres
 from app.db import redis as redis_db
 from app.models.document import Chunk, Document
-from app.services import qdrant_service
+from app.services import observability_service, qdrant_service
 from app.services.chunk_service import build_embedding_text, split_blocks
 from app.services.document_service import (
     get_any_document,
@@ -66,6 +66,27 @@ async def ingest_document(
         wrapped = ApiError(ERR_INTERNAL, f"文档入库失败：{exc}", status=500)
         await _mark_failed(document_id, wrapped, settings=settings)
         raise wrapped from exc
+
+
+async def rebuild_document(document_id: str, *, settings: Settings | None = None) -> None:
+    """对账补偿：清理残留切片与向量后重新入库。"""
+    settings = settings or get_settings()
+    async with postgres.session_scope() as session:
+        document = await get_any_document(session, document_id)
+        if document is None or document.deleted_at is not None:
+            logger.info(
+                "重建任务跳过：文档不存在或已软删", extra=safe_extra(document_id=document_id)
+            )
+            return
+        await _reset_document_data(session, document, settings)
+        document.status = "uploaded"
+        document.chunk_count = None
+        document.ready_at = None
+        document.error_code = None
+        document.error_message = None
+        await session.commit()
+    observability_service.emit_metric("document_rebuild_started", document_id=document_id)
+    await ingest_document(document_id, settings=settings)
 
 
 async def purge_document(document_id: str, *, settings: Settings | None = None) -> None:
@@ -253,6 +274,9 @@ async def _mark_failed(document_id: str, exc: ApiError, *, settings: Settings) -
         "文档入库失败",
         extra=safe_extra(document_id=document_id, error_code=exc.code),
     )
+    observability_service.emit_metric(
+        "document_failed", document_id=document_id, error_code=exc.code
+    )
 
 
-__all__ = ["ingest_document", "purge_document"]
+__all__ = ["ingest_document", "rebuild_document", "purge_document"]

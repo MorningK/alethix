@@ -29,6 +29,21 @@ class SessionResponse(BaseModel):
     created_at: datetime | None = None
 
 
+class SessionSummary(SessionResponse):
+    """API-9 会话列表项。"""
+
+    updated_at: datetime | None = None
+    last_message: str | None = None
+
+
+class DeleteSessionResponse(BaseModel):
+    """API-10 软删响应。"""
+
+    session_id: str
+    status: str = "deleted"
+    message: str = "会话已删除"
+
+
 class MessageItem(BaseModel):
     """API-8 单条消息，assistant 消息携带置信度与引用。"""
 

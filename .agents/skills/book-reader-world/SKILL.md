@@ -1,0 +1,30 @@
+---
+name: book-reader-world
+description: Alethix（探赜）项目的可复用工程事实、评测口径与联调约束。
+---
+
+# Book Reader World Knowledge
+
+## 项目事实
+
+- 项目是 Alethix（探赜）：基于 FastAPI + LangGraph + PostgreSQL + Redis + Qdrant 的 Agentic RAG。
+- 后端入口 `app/main.py`，API 前缀 `/api/v1`；前端在 `web/src`，Vite 开发代理转发 `/api`。
+- 开发命令：`docker compose up -d`、`uv run alembic upgrade head`、`uv run python -m workers.ingest_worker`、`uv run uvicorn app.main:app --port 8000`。
+- 前端命令：`cd web && npm install && npm run dev`；构建 `npm run build`。
+- CI 在 `.github/workflows/ci.yml`：Python `compileall`、`uv run pytest -q`、前端 `npm run build`。
+
+## 评测口径
+
+- 评测集位于 `tests/eval/questions.jsonl`，语料映射在 `tests/eval/corpus/manifest.json`。
+- 语料使用 `[chunk:xxx]` 稳定锚点，评测集中的 `expected_chunk_ids` 指向锚点名，而非运行时 Qdrant UUID。
+- 运行命令：`uv run python scripts/eval_runner.py`；PDF 语料由 `uv run python scripts/build_eval_pdf.py` 生成。
+- 指标定义在 `prd/06-roadmap-and-risks.md §4.3`，门禁在 `tests/eval/gates.json`。
+- 引用准确率与幻觉率含启发式判断，命中的题会写入人工复核清单，不能直接当作最终人工结论。
+
+## 工程约束
+
+- 所有新增日志字段必须通过 `app/core/logging.py::safe_extra` 构造，避免保留字段冲突。
+- 不记录文档正文、API key 或完整 token。
+- API 编号必须稳定；新增接口不得复用废弃编号，并需同步 `prd/05-api-spec.md` 与 `prd/04-data-model.md`。
+- 前端错误码文案在 `web/src/utils/errorMessages.ts`，以 `prd/05-api-spec.md` 和 `app/core/errors.py` 为准。
+- 临时文件统一放在项目根 `temp/`，任务结束需经用户确认后整体删除。

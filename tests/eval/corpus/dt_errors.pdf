@@ -1,0 +1,50 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 421 >>
+stream
+BT
+/F1 10 Tf
+14 TL
+60 760 Td
+(Error codes source for PDF corpus) Tj
+T*
+() Tj
+T*
+([chunk:dt_errors_001] Error 4001004 means the document is empty, encrypted, or a scan with no extractable text) Tj
+T*
+() Tj
+T*
+([chunk:dt_errors_002] Error 4091002 means the document is still processing and cannot be deleted.) Tj
+T*
+() Tj
+T*
+([chunk:dt_errors_003] Error 5032001 means the model service is temporarily unavailable.) Tj
+T*
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+783
+%%EOF

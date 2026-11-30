@@ -188,6 +188,7 @@
   padding: 12px;
   border-left: 3px solid transparent;
   border-radius: 0 10px 10px 0;
+  cursor: pointer;
   text-align: left;
   transition:
     background 150ms ease,
@@ -201,6 +202,15 @@
 .paper-session-item.is-active {
   border-left-color: var(--color-brand);
   background: var(--color-surface-warm);
+}
+
+.paper-session-item .ant-btn {
+  opacity: 0.65;
+}
+
+.paper-session-item:hover .ant-btn,
+.paper-session-item:focus-within .ant-btn {
+  opacity: 1;
 }
 
 .paper-scope-card.ant-card {
@@ -338,6 +348,36 @@
 :where(button, a, input, textarea, select):focus-visible {
   outline: 2px solid var(--color-brand-light);
   outline-offset: 2px;
+}
+
+@media (max-width: 1240px) {
+  .paper-session-rail {
+    width: 200px;
+    flex-basis: 200px;
+  }
+
+  .paper-research-card.ant-card {
+    width: 300px;
+    flex-basis: 300px;
+  }
+}
+
+@media (max-width: 920px) {
+  .paper-hero {
+    flex-wrap: wrap;
+  }
+
+  .paper-table .ant-table {
+    font-size: 12px;
+  }
+
+  .paper-selection-bar {
+    align-items: stretch;
+  }
+
+  .paper-selection-bar .ant-btn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 767px) {

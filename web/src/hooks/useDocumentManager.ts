@@ -18,10 +18,14 @@ import { useDocumentPolling } from './useDocumentPolling';
 const TERMINAL: DocumentStatus[] = ['ready', 'failed'];
 const EMPTY_DOCUMENTS: DocumentBrief[] = [];
 
+function asApiError(error: unknown): ApiError | null {
+  return error instanceof Error && 'code' in error ? (error as ApiError) : null;
+}
+
 function reportError(error: unknown, scope: string): string {
   console.error(`[${scope}]`, error);
-  const apiError = error as ApiError;
-  return toUserMessage(apiError.code, apiError.message);
+  const apiError = asApiError(error);
+  return toUserMessage(apiError?.code ?? 'UNKNOWN', apiError?.message, apiError?.details);
 }
 
 export function useDocumentManager() {
@@ -33,6 +37,7 @@ export function useDocumentManager() {
   const [pageSize, setPageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState('');
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [mutationErrorDetail, setMutationErrorDetail] = useState<ApiError | null>(null);
   const [dismissedListError, setDismissedListError] = useState<unknown>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDocs, setPendingDocs] = useState<DocumentBrief[]>([]);
@@ -62,6 +67,9 @@ export function useDocumentManager() {
   );
   const visibleListError = documentsQuery.error === dismissedListError ? null : listError;
   const error = mutationError ?? visibleListError;
+  const errorDetail =
+    mutationErrorDetail ??
+    (documentsQuery.error === dismissedListError ? null : asApiError(documentsQuery.error));
   const retryable = mutationError === null && visibleListError !== null;
 
   const handlePolledStatus = useCallback(
@@ -111,6 +119,7 @@ export function useDocumentManager() {
   const handleUploaded = useCallback(
     (result: UploadDocumentResponse) => {
       setMutationError(null);
+      setMutationErrorDetail(null);
       if (!result.deduplicated) {
         setPendingDocs((prev) => [
           ...prev,
@@ -140,6 +149,7 @@ export function useDocumentManager() {
     onError: (err) => {
       const text = reportError(err, 'delete');
       setMutationError(text);
+      setMutationErrorDetail(asApiError(err));
       message.error(text);
     },
     onSettled: () => setDeletingId(null),
@@ -160,6 +170,7 @@ export function useDocumentManager() {
     onError: (err) => {
       const text = reportError(err, 'session');
       setMutationError(text);
+      setMutationErrorDetail(asApiError(err));
       message.error(text);
     },
   });
@@ -184,6 +195,7 @@ export function useDocumentManager() {
     selectedIds: selectedDocIds,
     deletingId,
     error,
+    errorDetail,
     processingDocs,
     statusById,
     asking: askMutation.isPending,
@@ -204,6 +216,7 @@ export function useDocumentManager() {
     clearError: () => {
       if (mutationError) {
         setMutationError(null);
+        setMutationErrorDetail(null);
         return;
       }
       setDismissedListError(documentsQuery.error ?? null);

@@ -1,0 +1,17 @@
+{
+  "doc_kp_product": "kp_product.md",
+  "doc_kp_service": "kp_service.txt",
+  "doc_kp_supp": "kp_product_supp.pdf",
+  "doc_dt_api": "dt_api.md",
+  "doc_dt_limits": "dt_limits.txt",
+  "doc_dt_errors": "dt_errors.pdf",
+  "doc_cmp_a": "cmp_policy_a.md",
+  "doc_cmp_b": "cmp_policy_b.txt",
+  "doc_cmp_c": "cmp_policy_c.pdf",
+  "doc_xdoc_alpha": "xdoc_alpha.md",
+  "doc_xdoc_beta": "xdoc_beta.txt",
+  "doc_xdoc_gamma": "xdoc_gamma.pdf",
+  "doc_na_empty": "na_empty.md",
+  "doc_na_scope": "na_scope.txt",
+  "doc_na_unrelated": "na_unrelated.pdf"
+}

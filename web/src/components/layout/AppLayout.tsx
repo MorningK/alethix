@@ -7,7 +7,7 @@ export function AppLayout() {
     <div className="paper-shell bg-canvas min-h-full">
       <TopNav />
       <main className="pt-14">
-        <div className="mx-auto w-full max-w-[1440px] px-6 py-8">
+        <div className="mx-auto box-border w-full max-w-[1440px] px-4 py-6 md:px-6 md:py-8">
           <Outlet />
         </div>
       </main>

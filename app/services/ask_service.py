@@ -41,6 +41,7 @@ from app.services import (
     answer_service,
     citation_service,
     followup_service,
+    observability_service,
     retrieval_service,
 )
 
@@ -539,6 +540,16 @@ async def run_single_ask(
                 fallback_count=research.fallback_count,
                 max_score=research.state.get("max_score"),
             )
+            observability_service.emit_agent_run_metric(
+                agent_run_id=agent_run_id,
+                status="done",
+                stop_reason=research.stop_reason,
+                duration_ms=research.duration_ms,
+                iteration_count=len(research.iterations),
+                citation_filtered_count=research.citation_filtered_count,
+                fallback_count=research.fallback_count,
+                token_used=research.token_used,
+            )
             return AskResponse(
                 agent_run_id=agent_run_id,
                 session_id=chat_session.id,
@@ -588,6 +599,15 @@ async def run_single_ask(
             citations=citations,
             citation_filtered_count=filtered_count,
             duration_ms=duration_ms,
+        )
+        observability_service.emit_agent_run_metric(
+            agent_run_id=agent_run_id,
+            status="done",
+            stop_reason="low_relevance",
+            duration_ms=duration_ms,
+            iteration_count=1,
+            citation_filtered_count=filtered_count,
+            fallback_count=0,
         )
         return AskResponse(
             agent_run_id=agent_run_id,

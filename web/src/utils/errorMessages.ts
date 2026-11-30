@@ -5,7 +5,6 @@ const messages: Record<string, string> = {
   '4001003': '不支持的文件类型，或文件超过大小限制',
   '4001004': '文档已损坏、为空或为扫描件，未能提取到可检索的文本',
   '4001005': '文档数量已达上限',
-  '4002001': '操作过于频繁，请稍后再试',
   '4003001': '所选文档中包含无权访问的文档，请重新选择',
   '4003002': '所选文档尚未处理完成，请等待其就绪后再提问',
   '4003003': '单次最多选择 20 篇文档',
@@ -23,6 +22,18 @@ const messages: Record<string, string> = {
   '5032002': '检索服务暂时不可用，请稍后重试',
 };
 
-export function toUserMessage(code: string, fallback?: string): string {
-  return messages[code] ?? fallback ?? '请求失败，请稍后重试';
+export function toUserMessage(
+  code: string,
+  fallback?: string,
+  details?: Record<string, unknown>,
+): string {
+  if (code === '4002001') {
+    const seconds = Number(details?.retry_after ?? details?.retryAfter);
+    return Number.isFinite(seconds) && seconds > 0
+      ? `操作过于频繁，请 ${Math.ceil(seconds)} 秒后重试`
+      : '操作过于频繁，请稍后再试';
+  }
+  const base = messages[code] ?? fallback ?? '请求失败，请稍后重试';
+  const traceId = details?.trace_id;
+  return traceId ? `${base}（trace: ${String(traceId).slice(0, 8)}…）` : base;
 }

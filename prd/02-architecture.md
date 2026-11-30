@@ -493,7 +493,7 @@ alethix/
 │   ├── main.py                     # FastAPI 应用入口、生命周期、全局异常处理
 │   ├── api/
 │   │   ├── deps.py                 # 依赖注入（会话上下文、服务实例、限流）
-│   │   ├── sessions.py             # API-1 / API-8
+│   │   ├── sessions.py             # API-1 / API-8 / API-9 / API-10
 │   │   ├── documents.py            # API-2 / API-3 / API-4 / API-5
 │   │   └── ask.py                  # API-6 / API-7 (SSE)
 │   ├── core/

@@ -278,6 +278,10 @@ CREATE INDEX idx_sessions_user_updated
     WHERE deleted_at IS NULL;
 ```
 
+会话删除为软删：API-10 仅写 `deleted_at`，消息、答案、引用与 `agent_runs` 保留用于审计。
+API-9 列表与问答入口都必须附加 `deleted_at IS NULL`；越权或已删除会话统一返回 `4044001`。
+`idx_sessions_user_updated` 的部分索引已覆盖列表查询，无需新增迁移。
+
 ---
 
 ### DM-5 messages

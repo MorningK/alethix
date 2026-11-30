@@ -133,15 +133,15 @@ worker 消费 `queue:ingest`（解析 / 切片 / 向量化 / 写 Qdrant）与 `q
 │   ├── main.py             # FastAPI 入口：lifespan、CORS、全局异常、健康检查
 │   ├── api/                # 路由：documents / sessions / ask
 │   ├── core/               # config、logging、errors、security
-│   ├── services/           # 业务服务（qdrant / llm / embedding / retrieval …）
+│   ├── services/           # 业务服务（qdrant / llm / retrieval / observability / reconciliation …）
 │   ├── agents/             # LangGraph：state / nodes / routing / graph / prompts
 │   ├── models/             # SQLAlchemy ORM
 │   ├── schemas/            # Pydantic DTO
 │   └── db/                 # postgres / redis
-├── workers/                # 异步任务（ingest_worker 消费 queue:ingest / queue:purge）
+├── workers/                # 异步任务（ingest_worker / cleanup_worker）
 ├── migrations/             # Alembic（versions/ 下为迁移脚本，env.py 异步迁移）
-├── scripts/                # init_qdrant、eval_runner
-├── tests/                  # 单元测试
+├── scripts/                # init_qdrant、eval_runner、check_eval_setup、build_eval_pdf
+├── tests/                  # 单元测试与 eval/ 评测集
 ├── web/                    # 前端工程
 │   └── src/
 │       ├── pages/          # 文档管理、问答调研
@@ -266,8 +266,8 @@ Qdrant 存储格式跨版本不保证兼容。`docker-compose.yml` 中固定为 
 
 ### 3. 业务功能进度说明
 
-当前进度：**M0 基础设施、M1 文档入库、M2 单次检索问答、M3 多轮调研、M4 流式与会话已完成**，
-前端 **F1 脚手架、F2 文档管理、F3 问答与调研过程已完成**；M5–M6 与前端 F4–F5 待实现。
+当前进度：**M0 基础设施、M1 文档入库、M2 单次检索问答、M3 多轮调研、M4 流式与会话、M5 质量与观测已完成**，
+前端 **F1 脚手架、F2 文档管理、F3 问答与调研过程、F4 会话管理、F5 打磨与联调已完成**；M6 生产就绪待实现。
 
 M1 已打通「上传 → 解析 → 切片 → 向量化 → 入库」链路（API-2 ~ API-5 + ingest worker）。
 M2 已实现 API-1 创建会话与 API-6 单次问答：单次 embedding + Qdrant 检索 + 带引用答案，
@@ -282,8 +282,8 @@ M4 已实现 API-7 `POST /ask/stream`（SSE）与 API-8 会话历史：流式按
 `findings`，进入图前做一次指代消解改写，失败时原样透传。API-6 与 API-7 共用校验、
 范围解析、会话锁与落库逻辑，请求/响应契约保持不变。
 
-已知偏差：`documents.user_id` 暂无 `users` 外键（DDL 中的 users 表随鉴权里程碑 M6 建立时补齐）；
-F4 会话列表/切换/删除尚未实现，问答页暂通过 URL 与当前会话状态承接。
+已知偏差：`documents.user_id` 暂无 `users` 外键（DDL 中的 users 表随鉴权里程碑 M6 建立时补齐）。
+会话列表/切换/删除已由 API-9 / API-10 与前端会话栏承接，问答页同时支持 URL 与会话栏切换。
 
 ### 4. M1 手工端到端验证
 
@@ -361,6 +361,23 @@ curl -H "X-User-Id: <uuid>" \
 SSE 事件优先存于 Redis 以支持多 worker 重放；Redis 故障期间自动回退到进程内存，
 此时 `Last-Event-ID` 重放仅在产生事件的同一进程内有效。
 
+### 8. M5 评测、观测与对账验证
+
+评测集与指标口径见 [`tests/eval/README.md`](./tests/eval/README.md)。完整评测需要运行中的后端与可用模型：
+
+```bash
+uv run python scripts/check_eval_setup.py     # CI 轻量自检
+uv run python scripts/eval_runner.py           # 全量评测，输出 last_report.json
+uv run python scripts/eval_runner.py --limit 6 # 快速抽样
+```
+
+清理与一致性补偿 worker 可单次或循环执行：
+
+```bash
+uv run python -m workers.cleanup_worker --once
+uv run python -m workers.cleanup_worker --interval 3600
+```
+
 ---
 
 ## 文档
@@ -389,10 +406,10 @@ SSE 事件优先存于 Redis 以支持多 worker 重放；Redis 故障期间自�
 | M2   | 基础问答（单次检索、带引用答案）           | ✅ 已完成 |
 | M3   | **多轮调研**（LangGraph 五节点、终止策略） | ✅ 已完成 |
 | M4   | **流式与会话**（SSE、历史、追问）          | ✅ 已完成 |
-| M5   | 质量与观测（评测集、指标、对账）           | ⬜ 待实现 |
+| M5   | 质量与观测（评测集、指标、对账）           | 已完成    |
 | M6   | 生产就绪（限流、部署、压测）               | ⬜ 待实现 |
 
-前端对应 F1~~F5 里程碑：F1 脚手架、F2 文档管理与 F3 问答调研过程已完成，F4~~F5 待实现；
+前端对应 F1~F5 里程碑：F1 脚手架、F2 文档管理、F3 问答调研、F4 会话管理与 F5 打磨联调均已完成；
 详见 [prd/07-frontend.md](./prd/07-frontend.md#11-里程碑与工期估算)。
 
 ---

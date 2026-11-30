@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { listMessages } from '@/api/sessions';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { deleteSession, listMessages, listSessions } from '@/api/sessions';
+import { useAppStore } from '@/store/useAppStore';
 import type { Message } from '@/types/session';
 
 const PAGE_SIZE = 20;
@@ -13,6 +14,34 @@ interface PaginationState {
   key: string;
   olderItems: Message[];
   oldestLoadedPage: number;
+}
+
+/** 会话列表：由会话栏统一复用，删除或新建后失效。 */
+export function useSessions() {
+  return useQuery({
+    queryKey: ['sessions'],
+    queryFn: () => listSessions({ page: 1, page_size: 100 }),
+    staleTime: 10_000,
+  });
+}
+
+/** 软删会话：同步清理列表、历史缓存与当前会话状态。 */
+export function useDeleteSession() {
+  const queryClient = useQueryClient();
+  const currentSessionId = useAppStore((state) => state.currentSessionId);
+  const setCurrentSession = useAppStore((state) => state.setCurrentSession);
+
+  return useMutation({
+    mutationFn: (sessionId: string) => deleteSession(sessionId),
+    onSuccess: (_result, sessionId) => {
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['messages', sessionId] });
+      if (currentSessionId === sessionId) {
+        setCurrentSession(null);
+      }
+    },
+    onError: (error) => console.error('[session] 删除会话失败', error),
+  });
 }
 
 /** 加载会话历史：默认展示最新一页，并支持加载更早消息。 */
