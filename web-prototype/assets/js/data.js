@@ -47,7 +47,7 @@
   };
 
   var SESSIONS = [
-    { id: "s-001", title: "AI 行业报告研读", summary: "主要风险有哪些？", documentIds: ["d-001", "d-002"], messageCount: 2, createdAt: "11-26 14:32" },
+    { id: "s-001", title: "AI 行业报告研读", summary: "主要风险有哪些？", documentIds: ["d-001", "d-002", "d-003"], messageCount: 2, createdAt: "11-26 14:32" },
     { id: "s-002", title: "数据合规问题清单", summary: "个人信息处理原则是什么？", documentIds: ["d-002"], messageCount: 2, createdAt: "11-26 11:10" },
     { id: "s-003", title: "供应链风险对比", summary: "关键供应商的交付风险？", documentIds: ["d-003", "d-004"], messageCount: 2, createdAt: "11-25 16:48" },
   ];

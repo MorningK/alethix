@@ -1655,11 +1655,13 @@
     width: min(400px, 92vw);
     box-shadow: var(--elev-3);
     transform: translateX(102%);
-    transition: transform var(--dur-base) var(--ease);
+    visibility: hidden;
+    transition: transform var(--dur-base) var(--ease), visibility var(--dur-base);
   }
 
   .research-rail.is-open {
     transform: translateX(0);
+    visibility: visible;
   }
 
   .rail-toggle {
@@ -1731,11 +1733,13 @@
     width: min(320px, 88vw);
     box-shadow: var(--elev-3);
     transform: translateX(-102%);
-    transition: transform var(--dur-base) var(--ease);
+    visibility: hidden;
+    transition: transform var(--dur-base) var(--ease), visibility var(--dur-base);
   }
 
   .session-sidebar.is-open {
     transform: translateX(0);
+    visibility: visible;
   }
 
   .table thead {

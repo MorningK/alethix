@@ -394,7 +394,11 @@
         AP.navigate("#/chat/" + newId);
         return;
       }
-      if (action === "switch-session") return setSession(id);
+      if (action === "switch-session") {
+        setSession(id);
+        AP.navigate("#/chat/" + id);
+        return;
+      }
       if (action === "delete-session") {
         AP.ui.confirm({ title: "删除会话", message: "确定删除这个会话及其历史消息吗？", confirmText: "删除" }).then(function (ok) {
           if (!ok) return;
@@ -465,6 +469,7 @@
 
     function handleKeydown(event) {
       if (event.target === input && event.key === "Enter" && !event.shiftKey) {
+        if (event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         submitQuestion();
       }

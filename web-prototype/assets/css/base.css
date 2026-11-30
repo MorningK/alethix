@@ -62,8 +62,8 @@ ol {
 }
 
 :focus-visible {
-  outline: none;
-  box-shadow: var(--focus-shadow);
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 

@@ -15,24 +15,35 @@
     return AP.data.ROUNDS.risk;
   }
 
+  function scopedCitations(documentNames) {
+    var all = [AP.data.CITATIONS.c1, AP.data.CITATIONS.c2, AP.data.CITATIONS.c3];
+    if (!documentNames || !documentNames.length) return all.slice();
+    return all.filter(function (citation) {
+      return documentNames.indexOf(citation.documentName) >= 0;
+    });
+  }
+
   function buildAnswer(question, documentNames) {
     var scope = documentNames.length ? documentNames.join("、") : "全部文档";
+    var citations = scopedCitations(documentNames);
     var insufficient = /证据不足|没有依据|无法确认/.test(question);
     if (insufficient) {
       return {
         text: "在「" + scope + "」中没有找到足够的直接证据支撑这一结论。现有材料仅能说明原则性要求，缺少具体执行记录与量化数据，建议补充相关文档后再提问。",
         confidence: "insufficient",
         stopReason: "insufficient",
-        rounds: pickRounds(question).slice(0, 2),
-        citations: [AP.data.CITATIONS.c3],
+        rounds: pickRounds(question),
+        citations: citations,
       };
     }
     return {
-      text: "基于「" + scope + "」的调研，可以得到以下结论：\n1. 数据合规是首要风险，应落实最小必要原则与访问范围控制。\n2. 供应链交付延迟会影响下游节奏，建议设置备份供应商。\n3. 技术路线迭代需要持续跟踪，并建立季度复核机制。\n以上结论来自多轮检索与交叉验证，可展开引用逐条核对。",
-      confidence: "medium",
-      stopReason: "sufficient",
+      text: citations.length
+        ? "基于「" + scope + "」的调研，可以得到以下结论：\n1. 数据合规是首要风险，应落实最小必要原则与访问范围控制。\n2. 供应链交付延迟会影响下游节奏，建议设置备份供应商。\n3. 技术路线迭代需要持续跟踪，并建立季度复核机制。\n以上结论来自多轮检索与交叉验证，可展开引用逐条核对。"
+        : "在「" + scope + "」中没有找到可直接引用的证据片段，建议补充相关文档或调整检索范围后再提问。",
+      confidence: citations.length ? "medium" : "insufficient",
+      stopReason: citations.length ? "sufficient" : "insufficient",
       rounds: pickRounds(question),
-      citations: [AP.data.CITATIONS.c1, AP.data.CITATIONS.c2, AP.data.CITATIONS.c3],
+      citations: citations,
     };
   }
 

@@ -206,8 +206,13 @@
 
     var scenarioSelect = document.getElementById("scenario-select");
     scenarioSelect.addEventListener("change", function () {
+      var wasChat = window.location.hash.indexOf("#/chat") === 0;
       AP.store.setScenario(scenarioSelect.value);
-      render();
+      if (wasChat) {
+        AP.navigate("#/chat/" + AP.store.state.currentSessionId);
+      } else {
+        render();
+      }
       AP.ui.toast("info", "已切换演示场景：" + scenarioSelect.options[scenarioSelect.selectedIndex].text);
     });
 

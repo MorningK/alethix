@@ -55,7 +55,7 @@
           '<div class="upload__hint">支持 PDF / Markdown / TXT，单个文件不超过 50 MB</div>',
           '<div class="upload__meta">上传后自动进入解析 → 切片 → 向量化流程</div>',
           '<div class="upload__actions">',
-            '<button class="btn btn--primary btn--sm" id="pick-files" type="button">' + AP.icon("plus") + '选择文件</button>',
+            '<span class="btn btn--primary btn--sm" aria-hidden="true">' + AP.icon("plus") + '选择文件</span>',
             '<span class="text-xs text-subtle">不会发起真实网络请求</span>',
           '</div>',
           '<input class="sr-only" id="file-input" type="file" multiple accept=".pdf,.md,.txt" />',
@@ -354,11 +354,13 @@
               s.ui.deleting[id] = true;
               s.selectedDocIds = s.selectedDocIds.filter(function (item) { return item !== id; });
             });
+            renderAll();
             timers.push(window.setTimeout(function () {
               AP.store.update(function (s) {
                 s.documents = s.documents.filter(function (item) { return item.id !== id; });
                 if (s.ui.deleting) delete s.ui.deleting[id];
               });
+              renderAll();
               AP.ui.toast("success", "已删除：" + doc.name);
             }, AP.h.reducedMotion() ? 20 : 700));
           });
@@ -394,12 +396,17 @@
         addFiles([{ name: "新上传的研究资料_" + suffix + ".pdf", size: 3.6 * 1024 * 1024 }]);
         return;
       }
-      if (event.target.closest("#pick-files")) {
+      if (event.target === fileInput) return;
+      if (event.target.closest("#upload-zone")) {
         fileInput.click();
       }
     }
 
     function handleChange(event) {
+      if (event.target === fileInput) {
+        addFiles(fileInput.files);
+        return;
+      }
       if (event.target.id === "doc-filter") {
         AP.store.update(function (s) { s.docFilter = event.target.value; s.docPage = 1; });
         renderTable();
@@ -439,12 +446,21 @@
       addFiles(event.dataTransfer && event.dataTransfer.files);
     }
 
+    function handleUploadKeydown(event) {
+      if (event.target !== uploadZone) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        fileInput.click();
+      }
+    }
+
     root.addEventListener("click", handleClick);
     root.addEventListener("change", handleChange);
     root.addEventListener("input", handleInput);
     uploadZone.addEventListener("dragover", handleDrag);
     uploadZone.addEventListener("dragleave", handleDragLeave);
     uploadZone.addEventListener("drop", handleDrop);
+    uploadZone.addEventListener("keydown", handleUploadKeydown);
 
     renderAll();
     renderError();
@@ -457,6 +473,7 @@
       uploadZone.removeEventListener("dragover", handleDrag);
       uploadZone.removeEventListener("dragleave", handleDragLeave);
       uploadZone.removeEventListener("drop", handleDrop);
+      uploadZone.removeEventListener("keydown", handleUploadKeydown);
     };
   };
 })();

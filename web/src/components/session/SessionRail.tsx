@@ -29,11 +29,22 @@ export function SessionRail({ session, className = '' }: SessionRailProps) {
           size="small"
           icon={<Plus size={14} />}
           loading={createSession.isPending}
-          onClick={() => createSession.mutate()}
+          onClick={() => {
+            createSession.reset();
+            createSession.mutate();
+          }}
         >
           新建
         </Button>
       </div>
+
+      {createSession.isError && (
+        <div className="mt-2 px-3" role="alert">
+          <Typography.Text type="danger" className="text-xs">
+            新建会话失败，请重试
+          </Typography.Text>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 p-2">
         {session ? (
