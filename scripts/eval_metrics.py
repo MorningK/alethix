@@ -41,6 +41,7 @@ _REFUSAL_MARKERS = (
     "no evidence",
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])\s*|(?<=\.)\s+|\n+")
+_CLAUSE_SPLIT_RE = re.compile(r"[,，、]|并且|同时|以及|但是|但|而且")
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class EvalResult:
     conflict_recognized: bool | None = None
     refusal_correct: bool | None = None
     manual_review: bool = False
+    retrieval_duration_ms: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,9 @@ class EvalReport:
     refusal_accuracy: float
     average_iterations: float
     p95_latency_ms: int
-    eval_pass_rate: float
+    retrieval_p95_ms: int = 0
+    retrieval_sample_count: int = 0
+    eval_pass_rate: float = 0.0
     manual_review_item_ids: list[str] = field(default_factory=list)
     gate_failures: list[str] = field(default_factory=list)
     baseline_evidence_coverage: float | None = None
@@ -185,21 +189,25 @@ def _citation_accuracy(
 
 
 def _hallucination(case: EvalCase, answer: str, quotes: str) -> tuple[int, int, bool]:
-    sentences = _split_sentences(answer)
-    if not sentences:
+    """按独立断言逐条判定支撑，避免一个正确要点掩盖同句错误断言。"""
+    clauses: list[str] = []
+    for sentence in _split_sentences(answer):
+        clauses.extend(part.strip() for part in _CLAUSE_SPLIT_RE.split(sentence))
+    clauses = [clause for clause in clauses if len(clause) >= 4]
+    if not clauses:
         return 0, 0, False
     markers = list(case.expected_points) + list(case.expected_chunk_ids)
     supported = 0
-    for sentence in sentences:
-        refusal_supported = not case.answerable and _contains_any(sentence, _REFUSAL_MARKERS)
+    for clause in clauses:
+        refusal_supported = not case.answerable and _contains_any(clause, _REFUSAL_MARKERS)
         if (
             refusal_supported
-            or _contains_any(sentence, markers)
-            or _contains_any(quotes, [sentence[:24]])
+            or _contains_any(clause, markers)
+            or _contains_any(quotes, [clause[:24]])
         ):
             supported += 1
-    unsupported = len(sentences) - supported
-    return supported, len(sentences), unsupported > 0
+    unsupported = len(clauses) - supported
+    return supported, len(clauses), unsupported > 0
 
 
 def score_case(case: EvalCase, response: Mapping[str, Any]) -> tuple[EvalResult, bool]:
@@ -217,7 +225,24 @@ def score_case(case: EvalCase, response: Mapping[str, Any]) -> tuple[EvalResult,
     if not case.answerable:
         refusal_correct = _contains_any(answer, _REFUSAL_MARKERS)
     error = response.get("error")
+    if not answer.strip() and not error:
+        error = "empty_answer"
     manual_review = bool(error) or citation_review or hallucination_review
+
+    raw_durations = response.get("retrieval_duration_ms")
+    if not isinstance(raw_durations, list):
+        raw_durations = [
+            item.get("retrieval_duration_ms", 0)
+            for item in response.get("iterations", [])
+            if isinstance(item, Mapping)
+        ]
+    retrieval_durations: list[int] = []
+    for value in raw_durations:
+        try:
+            retrieval_durations.append(max(0, int(value or 0)))
+        except (TypeError, ValueError):
+            continue
+
     result = EvalResult(
         case_id=case.id,
         answer=answer,
@@ -233,6 +258,7 @@ def score_case(case: EvalCase, response: Mapping[str, Any]) -> tuple[EvalResult,
         conflict_recognized=conflict_recognized,
         refusal_correct=refusal_correct,
         manual_review=manual_review,
+        retrieval_duration_ms=retrieval_durations,
     )
     return result, manual_review
 
@@ -272,6 +298,7 @@ def compute_report(
     refusal_results = [r for r in results if r.refusal_correct is not None]
     total_sentences = sum(r.sentence_count for r in results)
     unsupported = sum(r.sentence_count - r.supported_sentence_count for r in results)
+    retrieval_samples = [value for r in results for value in r.retrieval_duration_ms if value > 0]
     report = EvalReport(
         total=len(results),
         evidence_coverage=_mean([r.evidence_coverage for r in results]),
@@ -289,6 +316,8 @@ def compute_report(
         ),
         average_iterations=_mean([float(r.iteration_count) for r in results]),
         p95_latency_ms=_percentile([r.duration_ms for r in results], 0.95),
+        retrieval_p95_ms=_percentile(retrieval_samples, 0.95),
+        retrieval_sample_count=len(retrieval_samples),
         eval_pass_rate=_mean([1.0 if _case_passed(r) else 0.0 for r in results]),
         manual_review_item_ids=[r.case_id for r in results if r.manual_review],
         baseline_evidence_coverage=baseline_evidence_coverage,
@@ -321,6 +350,10 @@ def evaluate_gates(report: EvalReport, gates: Mapping[str, float]) -> list[str]:
         failures.append("平均轮次高于目标区间")
     if report.p95_latency_ms > gates.get("p95_latency_ms_max", 25000.0):
         failures.append("端到端 P95 超过阈值")
+    if report.retrieval_sample_count == 0:
+        failures.append("缺少单轮检索耗时数据")
+    elif report.retrieval_p95_ms > gates.get("single_retrieval_p95_ms_max", 800.0):
+        failures.append("单轮检索 P95 超过阈值")
     if report.eval_pass_rate < gates.get("eval_pass_rate_min", 0.80):
         failures.append("评测集通过率低于阈值")
     if (
@@ -342,6 +375,7 @@ def format_report_markdown(report: EvalReport) -> str:
         f"- 幻觉率：{report.hallucination_rate:.1%}",
         f"- 平均轮次：{report.average_iterations:.2f}",
         f"- P95 耗时：{report.p95_latency_ms} ms",
+        f"- 单轮检索 P95：{report.retrieval_p95_ms} ms（样本 {report.retrieval_sample_count}）",
         f"- 门禁失败：{', '.join(report.gate_failures) or '无'}",
         "",
         "## 需要人工复核",

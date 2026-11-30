@@ -457,7 +457,8 @@ Content-Type: application/json
       "conflicts": [],
       "decision": "continue",
       "reason": "仅覆盖部分风险，缺少风险等级说明",
-      "missing_information": "缺少风险等级划分与应对措施"
+      "missing_information": "缺少风险等级划分与应对措施",
+      "retrieval_duration_ms": 312
     },
     {
       "iteration": 2,
@@ -496,6 +497,8 @@ Content-Type: application/json
   ]
 }
 ```
+
+`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。
 
 **错误码**
 

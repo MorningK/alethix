@@ -68,6 +68,7 @@ class IterationRecord(BaseModel):
     reason: str = ""
     max_score: float | None = None
     missing_information: str | None = None
+    retrieval_duration_ms: int = 0
 
 
 class AgentState(TypedDict):

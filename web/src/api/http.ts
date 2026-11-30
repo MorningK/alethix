@@ -41,6 +41,14 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+function parseRetryAfter(value: string): number | undefined {
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return undefined;
+  return Math.max(0, Math.ceil((timestamp - Date.now()) / 1000));
+}
+
 http.interceptors.response.use(
   (response) => response,
   (
@@ -54,6 +62,10 @@ http.interceptors.response.use(
     }>,
   ) => {
     const payload = error.response?.data?.error;
+    const retryAfterHeader = error.response?.headers?.['retry-after'];
+    const retryAfterSeconds = retryAfterHeader
+      ? parseRetryAfter(String(retryAfterHeader))
+      : undefined;
     const apiError = new ApiError({
       message: payload?.message ?? error.message ?? '请求失败',
       code: payload?.code ?? 'UNKNOWN',
@@ -61,9 +73,7 @@ http.interceptors.response.use(
       traceId: payload?.trace_id,
       details: {
         ...payload?.details,
-        ...(error.response?.headers?.['retry-after']
-          ? { retry_after: Number(error.response.headers['retry-after']) }
-          : {}),
+        ...(retryAfterSeconds !== undefined ? { retry_after: retryAfterSeconds } : {}),
       },
     });
     console.error('[api]', apiError.code, apiError.message, apiError.traceId ?? '');

@@ -15,6 +15,7 @@ class FakeClient:
         self.base_url = base_url
         self.closed = False
         self.asked: list[tuple[str, list[str]]] = []
+        self.sessions_created: list[list[str]] = []
 
     def close(self) -> None:
         self.closed = True
@@ -26,7 +27,8 @@ class FakeClient:
         return {"status": "ready"}
 
     def create_session(self, document_ids: list[str]) -> str:
-        return "session-1"
+        self.sessions_created.append(list(document_ids))
+        return f"session-{len(self.sessions_created)}"
 
     def ask(self, case: EvalCase, session_id: str, document_ids: list[str]):
         self.asked.append((case.id, document_ids))
@@ -36,6 +38,10 @@ class FakeClient:
             "iteration_count": 2,
             "duration_ms": 100,
             "stop_reason": "sufficient",
+            "iterations": [
+                {"iteration": 1, "retrieval_duration_ms": 20},
+                {"iteration": 2, "retrieval_duration_ms": 30},
+            ],
         }
 
 
@@ -68,13 +74,14 @@ def test_run_eval_aggregates_report():
         client,
         [case],
         {"doc-a": "real-a"},
-        "session-1",
         gates=eval_runner.eval_metrics.DEFAULT_GATES,
     )
     assert report.total == 1
     assert report.evidence_coverage == 1.0
     assert report.gate_failures == []
+    assert report.retrieval_sample_count == 2
     assert client.asked == [("C-1", ["real-a"])]
+    assert client.sessions_created == [["real-a"]]
 
 
 def test_main_writes_report_and_review(tmp_path, monkeypatch):

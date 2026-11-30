@@ -31,7 +31,7 @@ export function DocumentsPage() {
       <ProcessingList documents={manager.processingDocs} statusById={manager.statusById} />
 
       <Card className="paper-card">
-        {manager.total === 0 && !manager.loading && manager.documents.length === 0 ? (
+        {!manager.statusFilter && !manager.hasAnyDocument && !manager.loading ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="还没有文档，上传第一篇文档后即可开始提问"
@@ -63,7 +63,7 @@ export function DocumentsPage() {
             type="primary"
             icon={<ArrowRight size={16} />}
             loading={manager.asking}
-            disabled={manager.total === 0}
+            disabled={manager.selectedIds.length === 0 && !manager.hasReadyDocument}
             onClick={manager.onAsk}
           >
             基于选中文档发起提问

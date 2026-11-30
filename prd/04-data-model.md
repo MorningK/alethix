@@ -640,12 +640,12 @@ client.create_payload_index("document_chunks", "chunk_index",  field_schema=Payl
 
 | 任务 | 频率 | 逻辑 |
 | --- | --- | --- |
-| 状态修正 | 每 5 分钟 | 扫描非终态且超时 30 分钟的文档，重新校验并修正 |
-| 孤儿清理 | 每小时 | 扫描 `deleted_at IS NOT NULL` 的文档，清理其 Qdrant Point |
-| 全量对账 | 每日 | 按 `doc_id` 比对 PG `chunks` 计数与 Qdrant Point 计数，不一致则标记重建 |
+| 状态修正 | 每 5 分钟 | 扫描非终态且超时 30 分钟的文档，重新校验并修正；UPDATE 重复状态与超时谓词，避免覆盖已变 `ready` 的行；提交后失效 `doc:task` 缓存 |
+| 孤儿清理 | 每小时 | 扫描 `deleted_at IS NOT NULL` 的文档，清理其 Qdrant Point；Qdrant 删除失败时保留 tombstone 以便下一轮重试，不硬删 PG 文档 |
+| 全量对账 | 每日 | 按 `doc_id` 比对 PG `chunks` 计数与 Qdrant Point 计数，不一致则标记重建；批次使用 Redis `obs:reconcile:cursor` 稳定轮换，Redis 不可用时回退进程内游标 |
 | 向量重建 | 按需 | 由 PG `chunks` 重新生成向量并 upsert（幂等，Point ID 不变） |
 
-> **设计前提**：由于 Qdrant 的数据完全可由 PG `chunks` 派生（只需重新调用 Embedding），任何不一致都可通过重建修复。这是「PG 为权威源」原则带来的最大好处。
+> **设计前提**：由于 Qdrant 的数据完全可由 PG `chunks` 派生（只需重新调用 Embedding），任何不一致都可通过重建修复。这是「PG 为权威源」原则带来的最大好处。对账游标只保存单个文档 ID，不新增表结构。
 
 ---
 

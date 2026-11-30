@@ -46,6 +46,7 @@ class IterationRecord(BaseModel):
     decision: Literal["continue", "answer"]
     reason: str = ""
     missing_information: str | None = None
+    retrieval_duration_ms: int = 0
 
 
 class AskResponse(BaseModel):

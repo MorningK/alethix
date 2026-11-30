@@ -571,6 +571,7 @@ async def run_single_ask(
                         decision=item.decision,  # type: ignore[arg-type]
                         reason=item.reason,
                         missing_information=item.missing_information,
+                        retrieval_duration_ms=item.retrieval_duration_ms,
                     )
                     for item in research.iterations
                 ],

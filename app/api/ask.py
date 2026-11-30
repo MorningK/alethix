@@ -37,6 +37,26 @@ logger = get_logger(__name__)
 _TERMINAL_EVENTS = {"final_answer", "error"}
 
 
+def _emit_failed_run_metric(agent_run_id: str) -> None:
+    """失败运行统一指标：没有调研结果时计数按 0 上报，并触发 P1 告警。"""
+    with suppress(Exception):
+        observability_service.emit_agent_run_metric(
+            agent_run_id=agent_run_id,
+            status="failed",
+            stop_reason="internal_error",
+            duration_ms=0,
+            iteration_count=0,
+            citation_filtered_count=0,
+            fallback_count=0,
+            token_used=0,
+        )
+
+
+def _emit_cancelled_run_metric(agent_run_id: str) -> None:
+    with suppress(Exception):
+        observability_service.emit_agent_run_cancelled(agent_run_id=agent_run_id)
+
+
 def _last_event_id(value: str | None) -> int:
     """解析 Last-Event-ID，非法值按 0 处理。"""
     try:
@@ -230,12 +250,14 @@ async def ask_stream(
                 await store.mark_terminal(agent_run_id)
         except asyncio.CancelledError:
             logger.info("流式问答已取消", extra=safe_extra(agent_run_id=agent_run_id))
+            _emit_cancelled_run_metric(agent_run_id)
             with suppress(Exception):
                 await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)
             raise
         except ApiError as exc:
+            _emit_failed_run_metric(agent_run_id)
             with suppress(Exception):
                 await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
             await publish(
@@ -253,6 +275,7 @@ async def ask_stream(
                 "流式问答执行失败",
                 extra=safe_extra(agent_run_id=agent_run_id, reason=type(exc).__name__),
             )
+            _emit_failed_run_metric(agent_run_id)
             with suppress(Exception):
                 await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
             await publish(

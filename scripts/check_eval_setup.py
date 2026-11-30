@@ -67,6 +67,7 @@ def self_check_gates(gates: Mapping[str, float]) -> list[str]:
             sentence_count=1,
             conflict_recognized=True,
             refusal_correct=True,
+            retrieval_duration_ms=[100],
         )
     ]
     report = eval_metrics.compute_report(results, gates=gates)

@@ -34,12 +34,16 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
     navigate(`/chat/${item.session_id}`);
   };
 
-  const removeSession = (sessionId: string) => {
-    if (sessionId === activeSessionId) {
-      setCurrentSession(null);
-      navigate('/chat');
+  const removeSession = async (sessionId: string) => {
+    try {
+      await deleteSession.mutateAsync(sessionId);
+      if (sessionId === activeSessionId) {
+        setCurrentSession(null);
+        navigate('/chat');
+      }
+    } catch {
+      // useDeleteSession 已记录错误状态，保留当前会话与调研流。
     }
-    deleteSession.mutate(sessionId);
   };
 
   return (
@@ -121,7 +125,15 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
                 tabIndex={0}
                 onClick={() => selectSession(item)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') selectSession(item);
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter') {
+                    selectSession(item);
+                    return;
+                  }
+                  if (event.key === ' ') {
+                    event.preventDefault();
+                    selectSession(item);
+                  }
                 }}
               >
                 <MessageSquareText className="text-brand mt-0.5 size-4 shrink-0" />
@@ -141,7 +153,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
                   description="会话将从列表中移除，历史问答记录保留。"
                   okText="删除"
                   cancelText="取消"
-                  onConfirm={() => removeSession(item.session_id)}
+                  onConfirm={() => void removeSession(item.session_id)}
                 >
                   <Tooltip title="删除会话">
                     <Button

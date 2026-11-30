@@ -17,7 +17,7 @@ import signal
 from typing import Any
 
 from app.core.config import Settings, get_settings
-from app.core.logging import get_logger
+from app.core.logging import get_logger, safe_extra
 from app.db import postgres
 from app.db import redis as redis_db
 from app.services import observability_service, qdrant_service, reconciliation_service
@@ -44,13 +44,13 @@ async def run_once(settings: Settings) -> None:
     observability_service.emit_alerts(alerts)
     logger.info(
         "清理与对账完成",
-        extra={
-            "stalled_fixed": fixed,
-            "soft_deleted_cleaned": cleaned,
-            "reconcile_checked": result.checked,
-            "reconcile_mismatched": len(result.mismatched),
-            "alert_count": len(alerts),
-        },
+        extra=safe_extra(
+            stalled_fixed=fixed,
+            soft_deleted_cleaned=cleaned,
+            reconcile_checked=result.checked,
+            reconcile_mismatched=len(result.mismatched),
+            alert_count=len(alerts),
+        ),
     )
 
 
@@ -63,12 +63,12 @@ async def _close() -> None:
     qdrant_service.close_qdrant()
 
 
-async def _amain(*, once: bool, interval: int) -> None:
+async def _amain(*, once: bool, interval: int, stop_event: asyncio.Event | None = None) -> None:
     settings = get_settings()
     postgres.init_postgres(settings)
     redis_db.init_redis(settings.redis_url)
     qdrant_service.init_qdrant(settings)
-    stop = asyncio.Event()
+    stop = stop_event or asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -78,7 +78,12 @@ async def _amain(*, once: bool, interval: int) -> None:
 
     try:
         while True:
-            await run_once(settings)
+            try:
+                await run_once(settings)
+            except Exception:  # noqa: BLE001  interval 模式容忍单轮失败
+                if once:
+                    raise
+                logger.exception("清理与对账单轮失败，将在下一轮重试")
             if once:
                 break
             try:

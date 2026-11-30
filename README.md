@@ -378,6 +378,14 @@ uv run python -m workers.cleanup_worker --once
 uv run python -m workers.cleanup_worker --interval 3600
 ```
 
+评审修复后的关键口径：
+
+- 评测 runner 为每题创建独立会话，空答案、半真句子与缺失检索耗时样本都会阻断通过。
+- API-6 `iterations[].retrieval_duration_ms` 为可选字段，runner 用它计算单轮检索 P95。
+- Qdrant 删除失败时保留软删 tombstone 供后续重试；对账批次通过 Redis 游标轮换。
+- 流式问答的失败路径输出 `agent_run_completed(status=failed)` 并触发 P1 告警；客户端取消输出 `agent_run_cancelled`，不触发 P1。
+- `rate_limit_frequent` 延期至 M6，当前 M5 不参与告警判断。
+
 ---
 
 ## 文档

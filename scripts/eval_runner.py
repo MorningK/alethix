@@ -146,7 +146,6 @@ def run_eval(
     client: EvalClient,
     cases: list[EvalCase],
     document_map: dict[str, str],
-    session_id: str,
     *,
     gates: dict[str, float],
     workers: int = 1,
@@ -158,7 +157,8 @@ def run_eval(
         started = time.perf_counter()
         try:
             document_ids = resolve_case_documents(case, document_map)
-            response = client.ask(case, session_id, document_ids)
+            case_session_id = client.create_session(document_ids)
+            response = client.ask(case, case_session_id, document_ids)
             response.setdefault("duration_ms", int((time.perf_counter() - started) * 1000))
         except Exception as exc:  # 单题失败不阻断整批评测
             response = {
@@ -233,13 +233,10 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.corpus_dir),
             ready_timeout_seconds=args.ready_timeout,
         )
-        all_documents = list(document_map.values())
-        session_id = client.create_session(all_documents)
         report = run_eval(
             client,
             cases,
             document_map,
-            session_id,
             gates=gates,
             workers=args.workers,
             baseline_evidence_coverage=baseline,

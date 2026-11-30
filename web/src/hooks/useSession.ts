@@ -16,11 +16,26 @@ interface PaginationState {
   oldestLoadedPage: number;
 }
 
-/** 会话列表：由会话栏统一复用，删除或新建后失效。 */
+const SESSION_PAGE_SIZE = 100;
+const MAX_SESSION_PAGES = 50;
+
+/** 会话列表：顺序加载全部页，确保搜索与切换覆盖超过 100 条的会话。 */
 export function useSessions() {
   return useQuery({
     queryKey: ['sessions'],
-    queryFn: () => listSessions({ page: 1, page_size: 100 }),
+    queryFn: async () => {
+      const items: Awaited<ReturnType<typeof listSessions>>['items'] = [];
+      let page = 1;
+      let total = 0;
+      while (page <= MAX_SESSION_PAGES) {
+        const payload = await listSessions({ page, page_size: SESSION_PAGE_SIZE });
+        items.push(...payload.items);
+        total = payload.total;
+        if (items.length >= total || payload.items.length === 0) break;
+        page += 1;
+      }
+      return { items, total };
+    },
     staleTime: 10_000,
   });
 }

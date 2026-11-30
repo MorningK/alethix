@@ -58,8 +58,21 @@ export function useDocumentManager() {
       }),
   });
 
+  const availabilityQuery = useQuery({
+    queryKey: ['documents', 'availability'],
+    queryFn: () => listDocuments({ page: 1, page_size: 1 }),
+    staleTime: 10_000,
+  });
+  const readyAvailabilityQuery = useQuery({
+    queryKey: ['documents', 'availability', 'ready'],
+    queryFn: () => listDocuments({ page: 1, page_size: 1, status: 'ready' }),
+    staleTime: 10_000,
+  });
+
   const documents = documentsQuery.data?.items ?? EMPTY_DOCUMENTS;
   const total = documentsQuery.data?.total ?? 0;
+  const hasAnyDocument = (availabilityQuery.data?.total ?? 0) > 0;
+  const hasReadyDocument = (readyAvailabilityQuery.data?.total ?? 0) > 0;
 
   const listError = useMemo(
     () => (documentsQuery.error ? reportError(documentsQuery.error, 'documents') : null),
@@ -188,6 +201,8 @@ export function useDocumentManager() {
   return {
     documents,
     total,
+    hasAnyDocument,
+    hasReadyDocument,
     loading: documentsQuery.isLoading,
     page,
     pageSize,

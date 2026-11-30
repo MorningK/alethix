@@ -20,6 +20,10 @@ description: Alethix（探赜）项目的可复用工程事实、评测口径与
 - 运行命令：`uv run python scripts/eval_runner.py`；PDF 语料由 `uv run python scripts/build_eval_pdf.py` 生成。
 - 指标定义在 `prd/06-roadmap-and-risks.md §4.3`，门禁在 `tests/eval/gates.json`。
 - 引用准确率与幻觉率含启发式判断，命中的题会写入人工复核清单，不能直接当作最终人工结论。
+- 评测 runner 每题创建独立会话，按该题 `document_ids` 限定范围，避免前序 findings 污染。
+- 空答案、半真句子和缺失检索耗时样本都会阻断评测通过；单轮检索 P95 为强制门禁。
+- API-6 `iterations[].retrieval_duration_ms` 是可选兼容字段，默认 0，runner 用它计算检索 P95。
+- `rate_limit_frequent` 告警延期至 M6；流式取消输出 `agent_run_cancelled`，不按内部错误告警。
 
 ## 工程约束
 

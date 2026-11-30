@@ -72,6 +72,11 @@ def emit_agent_run_metric(
         )
 
 
+def emit_agent_run_cancelled(*, agent_run_id: str) -> None:
+    """客户端主动取消：记录独立指标，不按内部错误告警。"""
+    emit_metric("agent_run_cancelled", agent_run_id=agent_run_id)
+
+
 def _percentile(values: Sequence[int], percentile: float) -> int:
     if not values:
         return 0
@@ -187,8 +192,8 @@ def evaluate_alerts(snapshot: dict[str, float | int], settings: Settings) -> lis
         alerts.append(alert("citation_filtered_high", "P2", "引用剔除率异常"))
     if snapshot["fallback_avg"] > settings.obs_fallback_avg_max:
         alerts.append(alert("fallback_high", "P2", "结构化输出降级次数异常"))
-    if snapshot["rate_limit_events"] > settings.obs_rate_limit_events_max:
-        alerts.append(alert("rate_limit_frequent", "P3", "限流触发频繁"))
+    # rate_limit_frequent 延期至 M6：当前没有真实限流事件 producer，
+    # snapshot 中的 rate_limit_events 仅保留字段兼容，不参与告警判断。
     if snapshot["queue_backlog"] > settings.obs_queue_backlog_max:
         alerts.append(alert("queue_backlog_high", "P2", "入库队列积压"))
     return alerts

@@ -16,10 +16,13 @@ from sqlalchemy import func, select, update
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger, safe_extra
 from app.db import postgres
+from app.db import redis as redis_db
 from app.models.document import Chunk, Document
 from app.services import ingestion_service, observability_service, qdrant_service
 
 logger = get_logger(__name__)
+
+_local_reconcile_cursor: str | None = None
 
 CountFn = Callable[[str], Awaitable[int]]
 QdrantCountFn = Callable[[str, str], Awaitable[int]]
@@ -48,6 +51,28 @@ async def _qdrant_point_count(settings: Settings, document_id: str, user_id: str
     )
 
 
+async def _load_reconcile_cursor() -> str | None:
+    """读取批次游标；Redis 不可用时回退到进程内游标。"""
+    global _local_reconcile_cursor
+    try:
+        value = await redis_db.get_reconcile_cursor()
+        if value:
+            _local_reconcile_cursor = value
+    except Exception as exc:  # noqa: BLE001  Redis 不可用时仍可用本地游标轮换
+        logger.warning("读取对账游标失败：%s", exc)
+    return _local_reconcile_cursor
+
+
+async def _save_reconcile_cursor(document_id: str | None) -> None:
+    """保存批次游标；None 表示下一轮从头开始。"""
+    global _local_reconcile_cursor
+    _local_reconcile_cursor = document_id
+    try:
+        await redis_db.set_reconcile_cursor(document_id)
+    except Exception as exc:  # noqa: BLE001  Redis 不可用不阻断对账主流程
+        logger.warning("写入对账游标失败：%s", exc)
+
+
 async def reconcile_documents(
     *,
     settings: Settings | None = None,
@@ -59,10 +84,14 @@ async def reconcile_documents(
 ) -> ReconcileResult:
     """比较 ready 文档的 PG 切片数与 Qdrant Point 数，差异则重建。"""
     settings = settings or get_settings()
+    cursor = await _load_reconcile_cursor()
     statement = select(Document.id, Document.user_id).where(
         Document.status == "ready",
         Document.deleted_at.is_(None),
     )
+    if cursor:
+        statement = statement.where(Document.id > cursor)
+    statement = statement.order_by(Document.id.asc())
     if limit is not None:
         statement = statement.limit(max(0, limit))
     async with postgres.session_scope() as session:
@@ -103,6 +132,7 @@ async def reconcile_documents(
                 extra=safe_extra(document_id=document_id),
             )
 
+    await _save_reconcile_cursor(documents[-1][0] if documents else None)
     observability_service.emit_metric(
         "reconcile_completed",
         checked=result.checked,
@@ -112,7 +142,13 @@ async def reconcile_documents(
     )
     if result.mismatched or result.errors:
         observability_service.emit_alert(
-            "pg_qdrant_mismatch", "P2", "PG/Qdrant 对账发现差异", checked=result.checked
+            "pg_qdrant_mismatch",
+            "P2",
+            message="PG/Qdrant 对账发现差异",
+            checked=result.checked,
+            mismatched=len(result.mismatched),
+            rebuilt=len(result.rebuilt),
+            errors=len(result.errors),
         )
     return result
 
@@ -124,7 +160,10 @@ async def cleanup_soft_deleted(
     async with postgres.session_scope() as session:
         rows = (
             await session.execute(
-                select(Document.id).where(Document.deleted_at.is_not(None)).limit(limit)
+                select(Document.id)
+                .where(Document.deleted_at.is_not(None))
+                .order_by(Document.id.asc())
+                .limit(limit)
             )
         ).all()
     document_ids = [str(row[0]) for row in rows]
@@ -155,6 +194,7 @@ async def fix_stalled_documents(
                     Document.status.in_(["uploaded", "parsing", "chunking", "embedding"]),
                     Document.updated_at < threshold,
                 )
+                .order_by(Document.id.asc())
                 .limit(limit)
             )
         ).all()
@@ -163,15 +203,29 @@ async def fix_stalled_documents(
             return 0
         result = await session.execute(
             update(Document)
-            .where(Document.id.in_(document_ids))
+            .where(
+                Document.id.in_(document_ids),
+                Document.status.in_(["uploaded", "parsing", "chunking", "embedding"]),
+                Document.updated_at < threshold,
+            )
             .values(
                 status="failed",
                 error_code="4001004",
                 error_message="文档处理超时",
+                updated_at=current,
             )
         )
         await session.commit()
     fixed = int(result.rowcount or 0)
     if fixed:
+        for document_id in document_ids:
+            try:
+                await redis_db.delete_doc_task(document_id)
+            except Exception as exc:  # noqa: BLE001  PG 为权威源，缓存过期后自然恢复
+                logger.warning(
+                    "超时文档状态缓存清理失败：%s",
+                    exc,
+                    extra=safe_extra(document_id=document_id),
+                )
         observability_service.emit_metric("stalled_documents_fixed", count=fixed)
     return fixed
