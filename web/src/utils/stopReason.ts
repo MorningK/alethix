@@ -66,5 +66,5 @@ const UNKNOWN_STOP_REASON_META: StopReasonMeta = {
 
 export function stopReasonMeta(reason: StopReason | null | undefined): StopReasonMeta {
   if (!reason) return UNKNOWN_STOP_REASON_META;
-  return STOP_REASON_META[reason];
+  return STOP_REASON_META[reason] ?? UNKNOWN_STOP_REASON_META;
 }

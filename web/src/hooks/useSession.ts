@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { listMessages } from '@/api/sessions';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { deleteSession, listMessages, listSessions } from '@/api/sessions';
+import { useAppStore } from '@/store/useAppStore';
 import type { Message } from '@/types/session';
 
 const PAGE_SIZE = 20;
@@ -13,6 +14,49 @@ interface PaginationState {
   key: string;
   olderItems: Message[];
   oldestLoadedPage: number;
+}
+
+const SESSION_PAGE_SIZE = 100;
+const MAX_SESSION_PAGES = 50;
+
+/** 会话列表：顺序加载全部页，确保搜索与切换覆盖超过 100 条的会话。 */
+export function useSessions() {
+  return useQuery({
+    queryKey: ['sessions'],
+    queryFn: async () => {
+      const items: Awaited<ReturnType<typeof listSessions>>['items'] = [];
+      let page = 1;
+      let total = 0;
+      while (page <= MAX_SESSION_PAGES) {
+        const payload = await listSessions({ page, page_size: SESSION_PAGE_SIZE });
+        items.push(...payload.items);
+        total = payload.total;
+        if (items.length >= total || payload.items.length === 0) break;
+        page += 1;
+      }
+      return { items, total };
+    },
+    staleTime: 10_000,
+  });
+}
+
+/** 软删会话：同步清理列表、历史缓存与当前会话状态。 */
+export function useDeleteSession() {
+  const queryClient = useQueryClient();
+  const currentSessionId = useAppStore((state) => state.currentSessionId);
+  const setCurrentSession = useAppStore((state) => state.setCurrentSession);
+
+  return useMutation({
+    mutationFn: (sessionId: string) => deleteSession(sessionId),
+    onSuccess: (_result, sessionId) => {
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['messages', sessionId] });
+      if (currentSessionId === sessionId) {
+        setCurrentSession(null);
+      }
+    },
+    onError: (error) => console.error('[session] 删除会话失败', error),
+  });
 }
 
 /** 加载会话历史：默认展示最新一页，并支持加载更早消息。 */

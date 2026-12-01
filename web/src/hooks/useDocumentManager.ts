@@ -18,10 +18,14 @@ import { useDocumentPolling } from './useDocumentPolling';
 const TERMINAL: DocumentStatus[] = ['ready', 'failed'];
 const EMPTY_DOCUMENTS: DocumentBrief[] = [];
 
+function asApiError(error: unknown): ApiError | null {
+  return error instanceof Error && 'code' in error ? (error as ApiError) : null;
+}
+
 function reportError(error: unknown, scope: string): string {
   console.error(`[${scope}]`, error);
-  const apiError = error as ApiError;
-  return toUserMessage(apiError.code, apiError.message);
+  const apiError = asApiError(error);
+  return toUserMessage(apiError?.code ?? 'UNKNOWN', apiError?.message, apiError?.details);
 }
 
 export function useDocumentManager() {
@@ -33,7 +37,9 @@ export function useDocumentManager() {
   const [pageSize, setPageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState('');
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [mutationErrorDetail, setMutationErrorDetail] = useState<ApiError | null>(null);
   const [dismissedListError, setDismissedListError] = useState<unknown>(null);
+  const [dismissedAvailabilityError, setDismissedAvailabilityError] = useState<unknown>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDocs, setPendingDocs] = useState<DocumentBrief[]>([]);
   const terminalSeen = useRef<Record<string, boolean>>({});
@@ -53,16 +59,43 @@ export function useDocumentManager() {
       }),
   });
 
+  const availabilityQuery = useQuery({
+    queryKey: ['documents', 'availability'],
+    queryFn: () => listDocuments({ page: 1, page_size: 1 }),
+    staleTime: 10_000,
+  });
+  const readyAvailabilityQuery = useQuery({
+    queryKey: ['documents', 'availability', 'ready'],
+    queryFn: () => listDocuments({ page: 1, page_size: 1, status: 'ready' }),
+    staleTime: 10_000,
+  });
+
   const documents = documentsQuery.data?.items ?? EMPTY_DOCUMENTS;
   const total = documentsQuery.data?.total ?? 0;
+  const availabilityError = availabilityQuery.error ?? readyAvailabilityQuery.error;
+  const availabilityLoading = availabilityQuery.isLoading || readyAvailabilityQuery.isLoading;
+  const hasAnyDocument = (availabilityQuery.data?.total ?? documentsQuery.data?.total ?? 0) > 0;
+  const hasReadyDocument =
+    (readyAvailabilityQuery.data?.total ?? 0) > 0 ||
+    documents.some((document) => document.status === 'ready');
 
   const listError = useMemo(
     () => (documentsQuery.error ? reportError(documentsQuery.error, 'documents') : null),
     [documentsQuery.error],
   );
+  const availabilityErrorMessage = availabilityError
+    ? reportError(availabilityError, 'availability')
+    : null;
   const visibleListError = documentsQuery.error === dismissedListError ? null : listError;
-  const error = mutationError ?? visibleListError;
-  const retryable = mutationError === null && visibleListError !== null;
+  const visibleAvailabilityError =
+    availabilityError === dismissedAvailabilityError ? null : availabilityErrorMessage;
+  const error = mutationError ?? visibleListError ?? visibleAvailabilityError;
+  const errorDetail =
+    mutationErrorDetail ??
+    (documentsQuery.error === dismissedListError ? null : asApiError(documentsQuery.error)) ??
+    (availabilityError === dismissedAvailabilityError ? null : asApiError(availabilityError));
+  const retryable =
+    mutationError === null && (visibleListError !== null || visibleAvailabilityError !== null);
 
   const handlePolledStatus = useCallback(
     (documentId: string, status: DocumentStatusResponse) => {
@@ -111,6 +144,7 @@ export function useDocumentManager() {
   const handleUploaded = useCallback(
     (result: UploadDocumentResponse) => {
       setMutationError(null);
+      setMutationErrorDetail(null);
       if (!result.deduplicated) {
         setPendingDocs((prev) => [
           ...prev,
@@ -140,6 +174,7 @@ export function useDocumentManager() {
     onError: (err) => {
       const text = reportError(err, 'delete');
       setMutationError(text);
+      setMutationErrorDetail(asApiError(err));
       message.error(text);
     },
     onSettled: () => setDeletingId(null),
@@ -160,6 +195,7 @@ export function useDocumentManager() {
     onError: (err) => {
       const text = reportError(err, 'session');
       setMutationError(text);
+      setMutationErrorDetail(asApiError(err));
       message.error(text);
     },
   });
@@ -177,13 +213,17 @@ export function useDocumentManager() {
   return {
     documents,
     total,
+    hasAnyDocument,
+    hasReadyDocument,
     loading: documentsQuery.isLoading,
+    availabilityLoading,
     page,
     pageSize,
     statusFilter,
     selectedIds: selectedDocIds,
     deletingId,
     error,
+    errorDetail,
     processingDocs,
     statusById,
     asking: askMutation.isPending,
@@ -199,14 +239,22 @@ export function useDocumentManager() {
     onAsk: () => askMutation.mutate(selectedDocIds),
     onRetry: () => {
       setDismissedListError(null);
+      setDismissedAvailabilityError(null);
       void documentsQuery.refetch();
+      void availabilityQuery.refetch();
+      void readyAvailabilityQuery.refetch();
     },
     clearError: () => {
       if (mutationError) {
         setMutationError(null);
+        setMutationErrorDetail(null);
         return;
       }
-      setDismissedListError(documentsQuery.error ?? null);
+      if (documentsQuery.error) {
+        setDismissedListError(documentsQuery.error);
+        return;
+      }
+      setDismissedAvailabilityError(availabilityError ?? null);
     },
   };
 }

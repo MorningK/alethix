@@ -40,6 +40,9 @@ jobs:
       - name: Run unit tests
         run: uv run pytest -q
 
+      - name: Check M5 eval setup
+        run: uv run python scripts/check_eval_setup.py
+
   web:
     name: Web (typecheck + build)
     runs-on: ubuntu-latest

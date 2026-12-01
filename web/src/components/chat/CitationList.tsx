@@ -13,8 +13,8 @@ export function CitationList({ citations, defaultOpen = false }: CitationListPro
     return (
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="本次答案未附带可核验的原文引用"
-        className="py-4"
+        description="未能定位到可核验的原文依据"
+        className="paper-empty py-4"
       />
     );
   }

@@ -10,6 +10,12 @@ export interface Session {
   created_at?: string;
 }
 
+/** 会话列表项，对应 API-9 */
+export interface SessionSummary extends Session {
+  updated_at?: string;
+  last_message?: string | null;
+}
+
 /** 会话消息，对应 DM-5 / API-8 */
 export interface Message {
   message_id: string;

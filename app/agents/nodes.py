@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import asdict
+from time import monotonic
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -186,8 +187,11 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
     """NODE-2：并发检索、合并去重并计算本轮最高分。"""
     deps = runtime.get_agent_deps(config)
     settings = deps.settings
+    metrics = runtime.get_metrics(config)
+    started = monotonic()
 
     if state.get("stop_reason") or not state.get("queries"):
+        metrics["last_retrieval_duration_ms"] = 0
         return {"retrieved_chunks": [], "max_score": 0.0, "status": "retrieving"}
 
     tasks = [
@@ -220,7 +224,7 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
     if not merged and errors:
         raise errors[0]
 
-    metrics = runtime.get_metrics(config)
+    metrics["last_retrieval_duration_ms"] = int((monotonic() - started) * 1000)
     for hit in merged.values():
         metrics.setdefault("hits_by_id", {})[hit.chunk_id] = asdict(hit)
 
@@ -371,6 +375,7 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
         reason=reason,
         max_score=float(state.get("max_score", 0.0)),
         missing_information=missing_information or None,
+        retrieval_duration_ms=int(metrics.get("last_retrieval_duration_ms", 0) or 0),
     )
 
     return {

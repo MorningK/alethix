@@ -41,6 +41,7 @@ from app.services import (
     answer_service,
     citation_service,
     followup_service,
+    observability_service,
     retrieval_service,
 )
 
@@ -436,13 +437,14 @@ async def mark_run_failed(
     agent_run_id: str,
     user_id: str,
     db: AsyncSession,
+    stop_reason: str | None = "internal_error",
 ) -> None:
     """把预登记运行标记为失败；失败本身不阻断错误事件推送。"""
     try:
         run = await db.get(AgentRun, agent_run_id)
         if run is not None and run.user_id == user_id and run.status == "running":
             run.status = "failed"
-            run.stop_reason = "internal_error"
+            run.stop_reason = stop_reason
             await db.commit()
     except Exception as exc:  # noqa: BLE001
         await db.rollback()
@@ -539,6 +541,16 @@ async def run_single_ask(
                 fallback_count=research.fallback_count,
                 max_score=research.state.get("max_score"),
             )
+            observability_service.emit_agent_run_metric(
+                agent_run_id=agent_run_id,
+                status="done",
+                stop_reason=research.stop_reason,
+                duration_ms=research.duration_ms,
+                iteration_count=len(research.iterations),
+                citation_filtered_count=research.citation_filtered_count,
+                fallback_count=research.fallback_count,
+                token_used=research.token_used,
+            )
             return AskResponse(
                 agent_run_id=agent_run_id,
                 session_id=chat_session.id,
@@ -560,6 +572,7 @@ async def run_single_ask(
                         decision=item.decision,  # type: ignore[arg-type]
                         reason=item.reason,
                         missing_information=item.missing_information,
+                        retrieval_duration_ms=item.retrieval_duration_ms,
                     )
                     for item in research.iterations
                 ],
@@ -588,6 +601,15 @@ async def run_single_ask(
             citations=citations,
             citation_filtered_count=filtered_count,
             duration_ms=duration_ms,
+        )
+        observability_service.emit_agent_run_metric(
+            agent_run_id=agent_run_id,
+            status="done",
+            stop_reason="low_relevance",
+            duration_ms=duration_ms,
+            iteration_count=1,
+            citation_filtered_count=filtered_count,
+            fallback_count=0,
         )
         return AskResponse(
             agent_run_id=agent_run_id,

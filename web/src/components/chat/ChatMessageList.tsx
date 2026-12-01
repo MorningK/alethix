@@ -30,8 +30,8 @@ const roles = {
     },
     footer: (content: unknown) => {
       const item = content as ChatBubbleContent;
-      if (!item?.answer?.citations.length) return null;
-      return <CitationList citations={item.answer.citations} />;
+      if (!item?.answer) return null;
+      return <CitationList citations={item.answer.citations ?? []} />;
     },
   },
 };

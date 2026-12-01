@@ -10,7 +10,7 @@ import pytest
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
 from app.models.agent import Answer
 from app.models.agent import Citation as CitationORM
-from app.models.session import Message
+from app.models.session import Message, Session
 from app.schemas.session import SessionCreateRequest
 from app.services import session_service
 
@@ -63,6 +63,14 @@ class FakeDb:
         result = self.results[min(self.index, len(self.results) - 1)]
         self.index += 1
         return result
+
+    async def scalar(self, stmt, params=None):
+        result = self.results[min(self.index, len(self.results) - 1)]
+        self.index += 1
+        return result.scalar_one()
+
+    async def commit(self) -> None:
+        return None
 
 
 def _result(*, rows=None, scalar=None, count=None):
@@ -129,5 +137,45 @@ async def test_list_messages_rejects_unowned_session():
 
     with pytest.raises(ApiError) as exc:
         await session_service.list_messages(session_id=SESSION_ID, user_id=USER_ID, db=db)
+    assert exc.value.code == ERR_SESSION_NOT_FOUND
+    assert exc.value.status == 404
+
+
+def _session_row() -> Session:
+    return Session(
+        id=SESSION_ID,
+        user_id=USER_ID,
+        title="研读报告",
+        default_document_ids=[DOC_ID],
+        message_count=2,
+        created_at=datetime(2026, 9, 4, 10, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 9, 4, 10, 5, tzinfo=UTC),
+    )
+
+
+async def test_list_sessions_returns_summaries():
+    rows = SimpleNamespace(all=lambda: [(_session_row(), "主要风险包括数据合规风险")])
+    db = FakeDb([_result(count=1), rows])
+
+    page = await session_service.list_sessions(user_id=USER_ID, db=db, page=1, page_size=20)
+    assert page.total == 1
+    assert page.items[0].session_id == SESSION_ID
+    assert page.items[0].last_message == "主要风险包括数据合规风险"
+
+
+async def test_delete_session_soft_deletes_owned_session():
+    chat_session = _session_row()
+    db = FakeDb([_result(scalar=chat_session)])
+
+    response = await session_service.delete_session(session_id=SESSION_ID, user_id=USER_ID, db=db)
+    assert response.session_id == SESSION_ID
+    assert response.status == "deleted"
+    assert chat_session.deleted_at is not None
+
+
+async def test_delete_session_rejects_unowned_session():
+    db = FakeDb([_result(scalar=None)])
+    with pytest.raises(ApiError) as exc:
+        await session_service.delete_session(session_id=SESSION_ID, user_id=USER_ID, db=db)
     assert exc.value.code == ERR_SESSION_NOT_FOUND
     assert exc.value.status == 404

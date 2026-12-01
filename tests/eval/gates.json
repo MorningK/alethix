@@ -1,0 +1,13 @@
+{
+  "evidence_coverage_min": 0.85,
+  "citation_accuracy_min": 0.95,
+  "hallucination_rate_max": 0.03,
+  "conflict_recognition_rate_min": 0.8,
+  "refusal_accuracy_min": 0.9,
+  "average_iterations_min": 1.5,
+  "average_iterations_max": 2.5,
+  "average_iterations_gate_max": 4.0,
+  "p95_latency_ms_max": 25000,
+  "eval_pass_rate_min": 0.8,
+  "single_retrieval_p95_ms_max": 800
+}

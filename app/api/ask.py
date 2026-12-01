@@ -28,13 +28,33 @@ from app.core.errors import (
 from app.core.logging import get_logger, safe_extra, trace_id_var
 from app.models.agent import AgentRun
 from app.schemas.ask import AskRequest, AskResponse
-from app.services import agent_service, ask_service, sse_event_service
+from app.services import agent_service, ask_service, observability_service, sse_event_service
 from app.services.sse_event_service import EventRecord
 
 router = APIRouter(tags=["ask"])
 logger = get_logger(__name__)
 
 _TERMINAL_EVENTS = {"final_answer", "error"}
+
+
+def _emit_failed_run_metric(agent_run_id: str, *, internal_error: bool) -> None:
+    """失败运行统一指标：仅服务端内部错误触发 P1 告警。"""
+    with suppress(Exception):
+        observability_service.emit_agent_run_metric(
+            agent_run_id=agent_run_id,
+            status="failed",
+            stop_reason="internal_error" if internal_error else "client_error",
+            duration_ms=0,
+            iteration_count=0,
+            citation_filtered_count=0,
+            fallback_count=0,
+            token_used=0,
+        )
+
+
+def _emit_cancelled_run_metric(agent_run_id: str) -> None:
+    with suppress(Exception):
+        observability_service.emit_agent_run_cancelled(agent_run_id=agent_run_id)
 
 
 def _last_event_id(value: str | None) -> int:
@@ -203,6 +223,16 @@ async def ask_stream(
             await ask_service.persist_research(
                 research=research, prepared=prepared, user_id=user_id, db=db
             )
+            observability_service.emit_agent_run_metric(
+                agent_run_id=agent_run_id,
+                status="done",
+                stop_reason=research.stop_reason,
+                duration_ms=research.duration_ms,
+                iteration_count=len(research.iterations),
+                citation_filtered_count=research.citation_filtered_count,
+                fallback_count=research.fallback_count,
+                token_used=research.token_used,
+            )
             await publish(
                 "final_answer",
                 {
@@ -220,14 +250,24 @@ async def ask_stream(
                 await store.mark_terminal(agent_run_id)
         except asyncio.CancelledError:
             logger.info("流式问答已取消", extra=safe_extra(agent_run_id=agent_run_id))
+            _emit_cancelled_run_metric(agent_run_id)
             with suppress(Exception):
-                await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
+                await ask_service.mark_run_failed(
+                    agent_run_id=agent_run_id, user_id=user_id, db=db, stop_reason=None
+                )
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)
             raise
         except ApiError as exc:
+            internal_error = exc.status >= 500
+            _emit_failed_run_metric(agent_run_id, internal_error=internal_error)
             with suppress(Exception):
-                await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
+                await ask_service.mark_run_failed(
+                    agent_run_id=agent_run_id,
+                    user_id=user_id,
+                    db=db,
+                    stop_reason="internal_error" if internal_error else None,
+                )
             await publish(
                 "error",
                 {
@@ -243,8 +283,11 @@ async def ask_stream(
                 "流式问答执行失败",
                 extra=safe_extra(agent_run_id=agent_run_id, reason=type(exc).__name__),
             )
+            _emit_failed_run_metric(agent_run_id, internal_error=True)
             with suppress(Exception):
-                await ask_service.mark_run_failed(agent_run_id=agent_run_id, user_id=user_id, db=db)
+                await ask_service.mark_run_failed(
+                    agent_run_id=agent_run_id, user_id=user_id, db=db, stop_reason="internal_error"
+                )
             await publish(
                 "error",
                 {

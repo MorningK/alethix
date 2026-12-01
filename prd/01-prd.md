@@ -157,7 +157,7 @@ PDF（论文 / 财报 / 合同 / 报告）、Word（.docx）、Markdown、TXT、
 | --- | --- |
 | 描述 | 系统应提供会话（`session`）作为连续问答的上下文容器 |
 | 优先级 | P0 |
-| 关联 | [API-1](./05-api-spec.md#api-1-post-sessions) |
+| 关联 | [API-1](./05-api-spec.md#api-1-post-sessions)、[API-8](./05-api-spec.md#api-8-get-sessionssession_idmessages)、[API-9](./05-api-spec.md#api-9-get-sessions)、[API-10](./05-api-spec.md#api-10-delete-sessionssession_id) |
 
 **详细要求**
 
@@ -434,7 +434,7 @@ PDF（论文 / 财报 / 合同 / 报告）、Word（.docx）、Markdown、TXT、
 | FR-1 文档上传与解析 | — | [DM-2](./04-data-model.md#dm-2-documents) | [API-2](./05-api-spec.md#api-2-post-documentsupload) |
 | FR-2 状态查询 | — | [DM-2](./04-data-model.md#dm-2-documents) | [API-3](./05-api-spec.md#api-3-get-documentsdocument_idstatus) |
 | FR-3 列表与删除 | — | [DM-2](./04-data-model.md#dm-2-documents)、[DM-3](./04-data-model.md#dm-3-chunks) | [API-4](./05-api-spec.md#api-4-get-documents)、[API-5](./05-api-spec.md#api-5-delete-documentsdocument_id) |
-| FR-4 会话管理 | — | [DM-4](./04-data-model.md#dm-4-sessions)、[DM-5](./04-data-model.md#dm-5-messages) | [API-1](./05-api-spec.md#api-1-post-sessions)、[API-8](./05-api-spec.md#api-8-get-sessionssession_idmessages) |
+| FR-4 会话管理 | — | [DM-4](./04-data-model.md#dm-4-sessions)、[DM-5](./04-data-model.md#dm-5-messages) | [API-1](./05-api-spec.md#api-1-post-sessions)、[API-8](./05-api-spec.md#api-8-get-sessionssession_idmessages)、[API-9](./05-api-spec.md#api-9-get-sessions)、[API-10](./05-api-spec.md#api-10-delete-sessionssession_id) |
 | FR-5 范围限定 | [AG-1.1](./03-agent-design.md#61-检索范围过滤强制约束) | [Qdrant Filter](./04-data-model.md#43-filter-构造规范) | [API-6](./05-api-spec.md#api-6-post-ask) |
 | FR-6 多轮调研 | [NODE-1 ~ NODE-4](./03-agent-design.md#3-节点设计与输入输出契约) | [DM-6](./04-data-model.md#dm-6-agent_runs)、[DM-7](./04-data-model.md#dm-7-iterations) | [API-6](./05-api-spec.md#api-6-post-ask) |
 | FR-7 引用与回跳 | [AG-1.21](./03-agent-design.md#65-引用校验规则) | [DM-3](./04-data-model.md#dm-3-chunks)、[DM-9](./04-data-model.md#dm-9-citations) | [API-6](./05-api-spec.md#api-6-post-ask) |

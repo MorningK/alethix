@@ -180,7 +180,7 @@ export function ChatPage() {
       )}
 
       <div className="flex min-h-0 flex-1 gap-4">
-        <SessionRail session={session} className="hidden xl:flex" />
+        <SessionRail activeSessionId={activeSessionId ?? null} className="hidden xl:flex" />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
           <Card
@@ -286,7 +286,10 @@ export function ChatPage() {
         onClose={() => setSessionOpen(false)}
         className="paper-drawer"
       >
-        <SessionRail session={session} className="border-0 bg-transparent shadow-none" />
+        <SessionRail
+          activeSessionId={activeSessionId ?? null}
+          className="border-0 bg-transparent shadow-none"
+        />
       </Drawer>
     </div>
   );

@@ -86,6 +86,14 @@ def key_rate_limit(scope: str, user_id: str, minute: int) -> str:
     return f"rate:{scope}:{user_id}:{minute}"
 
 
+def key_reconcile_cursor() -> str:
+    return "obs:reconcile:cursor"
+
+
+def key_cleanup_cursor() -> str:
+    return "obs:cleanup:cursor"
+
+
 def key_session_lock(session_id: str) -> str:
     return f"sess:lock:{session_id}"
 
@@ -165,6 +173,32 @@ async def get_doc_task(document_id: str) -> dict[str, Any] | None:
 async def delete_doc_task(document_id: str) -> None:
     """删除任务状态快照（软删后立即使 API-3 回退 PostgreSQL，避免查到已删文档）。"""
     await get_redis().delete(key_doc_task(document_id))
+
+
+async def get_reconcile_cursor() -> str | None:
+    """读取对账批次游标。"""
+    return await get_redis().get(key_reconcile_cursor())
+
+
+async def set_reconcile_cursor(document_id: str | None, ttl_seconds: int = 604800) -> None:
+    """保存对账批次游标；传 None 时清除，使下一轮从头开始。"""
+    if document_id is None:
+        await get_redis().delete(key_reconcile_cursor())
+        return
+    await get_redis().set(key_reconcile_cursor(), document_id, ex=ttl_seconds)
+
+
+async def get_cleanup_cursor() -> str | None:
+    """读取软删清理批次游标。"""
+    return await get_redis().get(key_cleanup_cursor())
+
+
+async def set_cleanup_cursor(document_id: str | None, ttl_seconds: int = 604800) -> None:
+    """保存软删清理批次游标；传 None 时从头开始。"""
+    if document_id is None:
+        await get_redis().delete(key_cleanup_cursor())
+        return
+    await get_redis().set(key_cleanup_cursor(), document_id, ex=ttl_seconds)
 
 
 async def acquire_doc_lock(document_id: str, ttl_seconds: int = 600) -> bool:

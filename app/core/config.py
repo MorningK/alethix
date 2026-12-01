@@ -102,6 +102,17 @@ class Settings(BaseSettings):
     # ---------------- 观测 ----------------
     otel_exporter_otlp_endpoint: str | None = None
     langsmith_api_key: str | None = None
+    obs_document_failure_rate_max: float = 0.05
+    obs_internal_error_rate_max: float = 0.01
+    obs_answer_p95_ms_max: int = 25000
+    obs_avg_iterations_max: float = 4.0
+    obs_citation_filtered_avg_max: float = 1.0
+    obs_fallback_avg_max: float = 0.3
+    obs_rate_limit_events_max: int = 3
+    obs_queue_backlog_max: int = 100
+    obs_reconcile_batch_size: int = 200
+    obs_reconcile_interval_seconds: int = 3600
+    obs_stalled_document_timeout_seconds: int = 3600
 
     # ---------------- 端点解析（AG-7.1 / AG-7.2） ----------------
     @property

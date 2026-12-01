@@ -29,7 +29,7 @@ export function UploadCard({ onUploaded }: UploadCardProps) {
     onError: (error) => {
       console.error('[upload]', error);
       const apiError = error as ApiError;
-      message.error(toUserMessage(apiError.code, apiError.message));
+      message.error(toUserMessage(apiError.code, apiError.message, apiError.details));
     },
   });
 

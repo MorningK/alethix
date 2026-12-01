@@ -162,6 +162,8 @@
 | [API-6](#api-6-post-ask) | POST | `/ask` | 同步智能问答 | FR-5 ~ FR-11 |
 | [API-7](#api-7-post-askstream) | POST | `/ask/stream` | 流式智能问答（SSE） | FR-9 |
 | [API-8](#api-8-get-sessionssession_idmessages) | GET | `/sessions/{session_id}/messages` | 会话历史 | FR-10 |
+| [API-9](#api-9-get-sessions) | GET | `/sessions` | 会话列表 | FR-4 |
+| [API-10](#api-10-delete-sessionssession_id) | DELETE | `/sessions/{session_id}` | 软删会话 | FR-4 |
 
 ---
 
@@ -455,7 +457,8 @@ Content-Type: application/json
       "conflicts": [],
       "decision": "continue",
       "reason": "仅覆盖部分风险，缺少风险等级说明",
-      "missing_information": "缺少风险等级划分与应对措施"
+      "missing_information": "缺少风险等级划分与应对措施",
+      "retrieval_duration_ms": 312
     },
     {
       "iteration": 2,
@@ -494,6 +497,8 @@ Content-Type: application/json
   ]
 }
 ```
+
+`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。
 
 **错误码**
 
@@ -585,6 +590,69 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
 按时间**正序**返回（AC-3.4）。
 
 **错误码**：`4010001`、`4044001`
+
+---
+
+### API-9 GET /sessions
+
+拉取当前用户的会话列表，按 `updated_at` 倒序；软删会话不可见。
+
+**请求**
+
+```http
+GET /api/v1/sessions?page=1&page_size=20
+X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
+```
+
+**响应** `200 OK`
+
+```json
+{
+  "items": [
+    {
+      "session_id": "7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f",
+      "title": "报告研读",
+      "default_document_ids": [],
+      "message_count": 4,
+      "created_at": "2026-09-04T10:00:00Z",
+      "updated_at": "2026-09-04T10:08:00Z",
+      "last_message": "根据文档内容，主要风险包括……"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 20
+}
+```
+
+`last_message` 取该会话最后一条消息的正文，用于列表摘要；无消息时为 `null`。
+
+**错误码**：`4004001`、`4010001`
+
+---
+
+### API-10 DELETE /sessions/{session_id}
+
+软删会话。历史消息与问答记录保留，但会话不再出现在列表，问答入口按 `4044001` 拒绝。
+
+**请求**
+
+```http
+DELETE /api/v1/sessions/7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f
+X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
+```
+
+**响应** `202 Accepted`
+
+```json
+{
+  "session_id": "7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f",
+  "status": "deleted",
+  "message": "会话已删除"
+}
+```
+
+**错误码**：`4004001`、`4010001`、`4044001`
 
 ---
 
@@ -816,3 +884,5 @@ Retry-After: 42
 | [API-6](#api-6-post-ask) | FR-5 ~ FR-11 | AC-2.1 ~ AC-2.10、AC-3.1 ~ AC-3.3、AC-4.3、AC-4.4、AC-4.6、AC-4.7 |
 | [API-7](#api-7-post-askstream) | FR-9 | AC-4.1、AC-4.2 |
 | [API-8](#api-8-get-sessionssession_idmessages) | FR-10 | AC-3.4 |
+| [API-9](#api-9-get-sessions) | FR-4 | — |
+| [API-10](#api-10-delete-sessionssession_id) | FR-4 | — |
