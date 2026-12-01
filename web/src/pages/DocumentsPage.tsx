@@ -31,7 +31,11 @@ export function DocumentsPage() {
       <ProcessingList documents={manager.processingDocs} statusById={manager.statusById} />
 
       <Card className="paper-card">
-        {!manager.statusFilter && !manager.hasAnyDocument && !manager.loading ? (
+        {!manager.statusFilter &&
+        !manager.hasAnyDocument &&
+        !manager.loading &&
+        !manager.availabilityLoading &&
+        !manager.error ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="还没有文档，上传第一篇文档后即可开始提问"

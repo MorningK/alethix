@@ -23,6 +23,7 @@ from app.services import ingestion_service, observability_service, qdrant_servic
 logger = get_logger(__name__)
 
 _local_reconcile_cursor: str | None = None
+_local_cleanup_cursor: str | None = None
 
 CountFn = Callable[[str], Awaitable[int]]
 QdrantCountFn = Callable[[str, str], Awaitable[int]]
@@ -71,6 +72,28 @@ async def _save_reconcile_cursor(document_id: str | None) -> None:
         await redis_db.set_reconcile_cursor(document_id)
     except Exception as exc:  # noqa: BLE001  Redis 不可用不阻断对账主流程
         logger.warning("写入对账游标失败：%s", exc)
+
+
+async def _load_cleanup_cursor() -> str | None:
+    """读取软删清理游标；Redis 不可用时回退到进程内游标。"""
+    global _local_cleanup_cursor
+    try:
+        value = await redis_db.get_cleanup_cursor()
+        if value:
+            _local_cleanup_cursor = value
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("读取软删清理游标失败：%s", exc)
+    return _local_cleanup_cursor
+
+
+async def _save_cleanup_cursor(document_id: str | None) -> None:
+    """保存软删清理游标；None 表示下一轮从头开始。"""
+    global _local_cleanup_cursor
+    _local_cleanup_cursor = document_id
+    try:
+        await redis_db.set_cleanup_cursor(document_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("写入软删清理游标失败：%s", exc)
 
 
 async def reconcile_documents(
@@ -156,16 +179,20 @@ async def reconcile_documents(
 async def cleanup_soft_deleted(
     *, limit: int = 100, purge: Callable[[str], Awaitable[None]] | None = None
 ) -> int:
-    """提交软删文档的物理清理任务。"""
+    """提交软删文档的物理清理任务；游标轮换避免失败 tombstone 阻塞后续文档。"""
+    cursor = await _load_cleanup_cursor()
+
+    def select_batch(after: str | None) -> Any:
+        statement = select(Document.id).where(Document.deleted_at.is_not(None))
+        if after:
+            statement = statement.where(Document.id > after)
+        return statement.order_by(Document.id.asc()).limit(limit)
+
     async with postgres.session_scope() as session:
-        rows = (
-            await session.execute(
-                select(Document.id)
-                .where(Document.deleted_at.is_not(None))
-                .order_by(Document.id.asc())
-                .limit(limit)
-            )
-        ).all()
+        rows = (await session.execute(select_batch(cursor))).all()
+        if not rows and cursor:
+            await _save_cleanup_cursor(None)
+            rows = (await session.execute(select_batch(None))).all()
     document_ids = [str(row[0]) for row in rows]
     purger = purge or ingestion_service.purge_document
     cleaned = 0
@@ -175,6 +202,8 @@ async def cleanup_soft_deleted(
             cleaned += 1
         except Exception as exc:  # noqa: BLE001
             logger.error("软删文档清理失败：%s", exc, extra=safe_extra(document_id=document_id))
+    if document_ids:
+        await _save_cleanup_cursor(document_ids[-1])
     if cleaned:
         observability_service.emit_metric("soft_deleted_cleaned", count=cleaned)
     return cleaned

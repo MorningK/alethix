@@ -22,8 +22,10 @@ description: Alethix（探赜）项目的可复用工程事实、评测口径与
 - 引用准确率与幻觉率含启发式判断，命中的题会写入人工复核清单，不能直接当作最终人工结论。
 - 评测 runner 每题创建独立会话，按该题 `document_ids` 限定范围，避免前序 findings 污染。
 - 空答案、半真句子和缺失检索耗时样本都会阻断评测通过；单轮检索 P95 为强制门禁。
-- API-6 `iterations[].retrieval_duration_ms` 是可选兼容字段，默认 0，runner 用它计算检索 P95。
-- `rate_limit_frequent` 告警延期至 M6；流式取消输出 `agent_run_cancelled`，不按内部错误告警。
+- 幻觉判断按独立断言拆分，识别“且/并且”等连接词；短断言同样参与支撑校验。
+- API-6 `iterations[].retrieval_duration_ms` 是可选兼容字段，默认 0，runner 用它计算检索 P95；部分题目缺样本也会阻断发版。
+- `rate_limit_frequent` 告警延期至 M6；流式取消输出 `agent_run_cancelled`，4xx 输出 `client_error`，两者都不按内部错误告警。
+- 软删 tombstone 清理与 PG/Qdrant 对账均通过 Redis 游标轮换，失败 tombstone 保留重试且不阻塞后续文档。
 
 ## 工程约束
 

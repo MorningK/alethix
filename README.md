@@ -382,9 +382,10 @@ uv run python -m workers.cleanup_worker --interval 3600
 
 - 评测 runner 为每题创建独立会话，空答案、半真句子与缺失检索耗时样本都会阻断通过。
 - API-6 `iterations[].retrieval_duration_ms` 为可选字段，runner 用它计算单轮检索 P95。
-- Qdrant 删除失败时保留软删 tombstone 供后续重试；对账批次通过 Redis 游标轮换。
-- 流式问答的失败路径输出 `agent_run_completed(status=failed)` 并触发 P1 告警；客户端取消输出 `agent_run_cancelled`，不触发 P1。
+- Qdrant 删除失败时保留软删 tombstone 供后续重试；对账与软删清理批次均通过 Redis 游标轮换，失败 tombstone 不会阻塞后续文档。
+- 流式问答仅服务端内部错误输出 `agent_run_completed(status=failed, stop_reason=internal_error)` 并触发 P1；4xx 业务失败使用 `client_error`，客户端取消输出 `agent_run_cancelled`，两者都不触发 P1。
 - `rate_limit_frequent` 延期至 M6，当前 M5 不参与告警判断。
+- 评测中“且”会拆分独立断言，短断言同样参与支撑校验；部分题目缺失检索耗时样本也会阻断发版。
 
 ---
 

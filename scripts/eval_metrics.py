@@ -41,7 +41,7 @@ _REFUSAL_MARKERS = (
     "no evidence",
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])\s*|(?<=\.)\s+|\n+")
-_CLAUSE_SPLIT_RE = re.compile(r"[,，、]|并且|同时|以及|但是|但|而且")
+_CLAUSE_SPLIT_RE = re.compile(r"[,，、]|并且|且|同时|以及|但是|但|而且")
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,7 @@ class EvalResult:
     refusal_correct: bool | None = None
     manual_review: bool = False
     retrieval_duration_ms: list[int] = field(default_factory=list)
+    retrieval_expected_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,8 @@ class EvalReport:
     p95_latency_ms: int
     retrieval_p95_ms: int = 0
     retrieval_sample_count: int = 0
+    retrieval_expected_count: int = 0
+    retrieval_missing_cases: list[str] = field(default_factory=list)
     eval_pass_rate: float = 0.0
     manual_review_item_ids: list[str] = field(default_factory=list)
     gate_failures: list[str] = field(default_factory=list)
@@ -158,7 +161,7 @@ def _contains_any(haystack: str, needles: Sequence[str]) -> bool:
 
 
 def _split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_SPLIT_RE.split(text) if len(part.strip()) >= 6]
+    return [part.strip() for part in _SENTENCE_SPLIT_RE.split(text) if len(part.strip()) >= 2]
 
 
 def _citation_quotes(citations: Sequence[Mapping[str, Any]]) -> str:
@@ -193,7 +196,7 @@ def _hallucination(case: EvalCase, answer: str, quotes: str) -> tuple[int, int, 
     clauses: list[str] = []
     for sentence in _split_sentences(answer):
         clauses.extend(part.strip() for part in _CLAUSE_SPLIT_RE.split(sentence))
-    clauses = [clause for clause in clauses if len(clause) >= 4]
+    clauses = [clause for clause in clauses if len(clause) >= 2]
     if not clauses:
         return 0, 0, False
     markers = list(case.expected_points) + list(case.expected_chunk_ids)
@@ -243,11 +246,12 @@ def score_case(case: EvalCase, response: Mapping[str, Any]) -> tuple[EvalResult,
         except (TypeError, ValueError):
             continue
 
+    iteration_count = int(response.get("iteration_count", 0) or 0)
     result = EvalResult(
         case_id=case.id,
         answer=answer,
         citations=citations,
-        iteration_count=int(response.get("iteration_count", 0) or 0),
+        iteration_count=iteration_count,
         duration_ms=int(response.get("duration_ms", 0) or 0),
         stop_reason=response.get("stop_reason"),
         error=str(error) if error else None,
@@ -259,6 +263,7 @@ def score_case(case: EvalCase, response: Mapping[str, Any]) -> tuple[EvalResult,
         refusal_correct=refusal_correct,
         manual_review=manual_review,
         retrieval_duration_ms=retrieval_durations,
+        retrieval_expected_count=max(1, iteration_count),
     )
     return result, manual_review
 
@@ -299,6 +304,14 @@ def compute_report(
     total_sentences = sum(r.sentence_count for r in results)
     unsupported = sum(r.sentence_count - r.supported_sentence_count for r in results)
     retrieval_samples = [value for r in results for value in r.retrieval_duration_ms if value > 0]
+    retrieval_expected = 0
+    retrieval_missing_cases: list[str] = []
+    for result in results:
+        expected = result.retrieval_expected_count or max(1, result.iteration_count)
+        retrieval_expected += expected
+        actual = sum(1 for value in result.retrieval_duration_ms if value > 0)
+        if actual < expected:
+            retrieval_missing_cases.append(result.case_id)
     report = EvalReport(
         total=len(results),
         evidence_coverage=_mean([r.evidence_coverage for r in results]),
@@ -318,6 +331,8 @@ def compute_report(
         p95_latency_ms=_percentile([r.duration_ms for r in results], 0.95),
         retrieval_p95_ms=_percentile(retrieval_samples, 0.95),
         retrieval_sample_count=len(retrieval_samples),
+        retrieval_expected_count=retrieval_expected,
+        retrieval_missing_cases=retrieval_missing_cases,
         eval_pass_rate=_mean([1.0 if _case_passed(r) else 0.0 for r in results]),
         manual_review_item_ids=[r.case_id for r in results if r.manual_review],
         baseline_evidence_coverage=baseline_evidence_coverage,
@@ -350,8 +365,12 @@ def evaluate_gates(report: EvalReport, gates: Mapping[str, float]) -> list[str]:
         failures.append("平均轮次高于目标区间")
     if report.p95_latency_ms > gates.get("p95_latency_ms_max", 25000.0):
         failures.append("端到端 P95 超过阈值")
-    if report.retrieval_sample_count == 0:
-        failures.append("缺少单轮检索耗时数据")
+    if report.retrieval_missing_cases:
+        failures.append(
+            "缺少单轮检索耗时数据"
+            if report.retrieval_sample_count == 0
+            else "部分评测题缺少单轮检索耗时数据"
+        )
     elif report.retrieval_p95_ms > gates.get("single_retrieval_p95_ms_max", 800.0):
         failures.append("单轮检索 P95 超过阈值")
     if report.eval_pass_rate < gates.get("eval_pass_rate_min", 0.80):
@@ -375,7 +394,8 @@ def format_report_markdown(report: EvalReport) -> str:
         f"- 幻觉率：{report.hallucination_rate:.1%}",
         f"- 平均轮次：{report.average_iterations:.2f}",
         f"- P95 耗时：{report.p95_latency_ms} ms",
-        f"- 单轮检索 P95：{report.retrieval_p95_ms} ms（样本 {report.retrieval_sample_count}）",
+        f"- 单轮检索 P95：{report.retrieval_p95_ms} ms（样本 {report.retrieval_sample_count}/{report.retrieval_expected_count}）",
+        f"- 缺失检索耗时样本：{', '.join(report.retrieval_missing_cases) or '无'}",
         f"- 门禁失败：{', '.join(report.gate_failures) or '无'}",
         "",
         "## 需要人工复核",

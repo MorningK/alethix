@@ -90,6 +90,10 @@ def key_reconcile_cursor() -> str:
     return "obs:reconcile:cursor"
 
 
+def key_cleanup_cursor() -> str:
+    return "obs:cleanup:cursor"
+
+
 def key_session_lock(session_id: str) -> str:
     return f"sess:lock:{session_id}"
 
@@ -182,6 +186,19 @@ async def set_reconcile_cursor(document_id: str | None, ttl_seconds: int = 60480
         await get_redis().delete(key_reconcile_cursor())
         return
     await get_redis().set(key_reconcile_cursor(), document_id, ex=ttl_seconds)
+
+
+async def get_cleanup_cursor() -> str | None:
+    """读取软删清理批次游标。"""
+    return await get_redis().get(key_cleanup_cursor())
+
+
+async def set_cleanup_cursor(document_id: str | None, ttl_seconds: int = 604800) -> None:
+    """保存软删清理批次游标；传 None 时从头开始。"""
+    if document_id is None:
+        await get_redis().delete(key_cleanup_cursor())
+        return
+    await get_redis().set(key_cleanup_cursor(), document_id, ex=ttl_seconds)
 
 
 async def acquire_doc_lock(document_id: str, ttl_seconds: int = 600) -> bool:

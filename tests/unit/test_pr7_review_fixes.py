@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 from app.api import ask as ask_api
 from app.core.config import Settings
-from app.services import observability_service
+from app.services import ask_service, observability_service
 from app.services import reconciliation_service as reconciliation
 from scripts import eval_metrics
 from workers import cleanup_worker
@@ -96,12 +97,21 @@ async def test_reconcile_advances_cursor(monkeypatch):
 
 async def test_cleanup_soft_deleted_keeps_failed_tombstone(monkeypatch):
     _patch_scope(monkeypatch, [("doc-1",)])
+    saved: list[str | None] = []
+    monkeypatch.setattr(reconciliation, "_local_cleanup_cursor", None)
+    monkeypatch.setattr(reconciliation.redis_db, "get_cleanup_cursor", lambda: None)
+
+    async def save_cursor(value: str | None) -> None:
+        saved.append(value)
+
+    monkeypatch.setattr(reconciliation, "_save_cleanup_cursor", save_cursor)
 
     async def failing_purge(document_id: str) -> None:
         raise RuntimeError("qdrant down")
 
     cleaned = await reconciliation.cleanup_soft_deleted(purge=failing_purge)
     assert cleaned == 0
+    assert saved == ["doc-1"]
 
 
 async def test_fix_stalled_documents_invalidates_doc_task(monkeypatch):
@@ -160,26 +170,17 @@ def test_stream_failure_and_cancellation_metrics(monkeypatch):
     monkeypatch.setattr(ask_api.observability_service, "emit_metric", emit_metric)
     monkeypatch.setattr(ask_api.observability_service, "emit_alert", emit_alert)
 
-    ask_api._emit_failed_run_metric("run-failed")
+    ask_api._emit_failed_run_metric("run-failed", internal_error=True)
+    ask_api._emit_failed_run_metric("run-client", internal_error=False)
     ask_api._emit_cancelled_run_metric("run-cancelled")
 
     completed = [fields for name, fields in emitted if name == "agent_run_completed"]
-    assert completed == [
-        {
-            "agent_run_id": "run-failed",
-            "status": "failed",
-            "stop_reason": "internal_error",
-            "duration_ms": 0,
-            "iteration_count": 0,
-            "citation_filtered_count": 0,
-            "fallback_count": 0,
-            "token_used": 0,
-        }
-    ]
+    assert [item["stop_reason"] for item in completed] == ["internal_error", "client_error"]
     assert any(name == "agent_run_cancelled" for name, _ in emitted)
-    assert any(
-        name == "alert" and fields.get("rule") == "agent_internal_error" for name, fields in emitted
-    )
+    alerts = [fields for name, fields in emitted if name == "alert"]
+    assert len(alerts) == 1
+    assert alerts[0]["rule"] == "agent_internal_error"
+    assert alerts[0]["agent_run_id"] == "run-failed"
 
 
 def test_rate_limit_alert_is_deferred_to_m6():
@@ -277,3 +278,98 @@ def test_missing_retrieval_samples_fail_gate():
     )
     report = eval_metrics.compute_report([result], gates=eval_metrics.DEFAULT_GATES)
     assert "缺少单轮检索耗时数据" in report.gate_failures
+
+
+async def test_mark_run_failed_can_skip_internal_error_reason():
+    run = SimpleNamespace(user_id="user-1", status="running", stop_reason=None)
+
+    class FakeDb:
+        async def get(self, _model, _run_id):
+            return run
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    await ask_service.mark_run_failed(
+        agent_run_id="run-1", user_id="user-1", db=FakeDb(), stop_reason=None
+    )
+    assert run.status == "failed"
+    assert run.stop_reason is None
+
+
+def test_half_true_sentence_with_qie_requires_manual_review():
+    case = eval_metrics.EvalCase(
+        id="HALF-2",
+        question="保留期和导出链接？",
+        document_ids=["doc-1"],
+        expected_points=["数据保留期为 90 天"],
+        expected_chunk_ids=["kp_001"],
+    )
+    result, review = eval_metrics.score_case(
+        case,
+        {
+            "answer": "数据保留期为 90 天且导出链接永久有效。",
+            "citations": [{"quote": "[chunk:kp_001] 数据保留期为 90 天"}],
+            "iteration_count": 2,
+            "duration_ms": 100,
+            "iterations": [{"retrieval_duration_ms": 10}],
+        },
+    )
+    assert review is True
+    assert result.supported_sentence_count < result.sentence_count
+
+
+def test_short_unsupported_assertion_requires_manual_review():
+    case = eval_metrics.EvalCase(
+        id="SHORT-1",
+        question="保留期和费用？",
+        document_ids=["doc-1"],
+        expected_points=["数据保留期为 90 天"],
+        expected_chunk_ids=["kp_001"],
+    )
+    result, review = eval_metrics.score_case(
+        case,
+        {
+            "answer": "数据保留期为 90 天，免费。",
+            "citations": [{"quote": "[chunk:kp_001] 数据保留期为 90 天"}],
+            "iteration_count": 2,
+            "duration_ms": 100,
+            "iterations": [{"retrieval_duration_ms": 10}],
+        },
+    )
+    assert review is True
+
+
+def test_partial_missing_retrieval_samples_fail_gate():
+    base = dict(
+        answer="ok",
+        citations=[],
+        duration_ms=100,
+        evidence_coverage=1.0,
+        citation_accuracy=1.0,
+        supported_sentence_count=1,
+        sentence_count=1,
+    )
+    results = [
+        eval_metrics.EvalResult(
+            case_id="P95-3",
+            iteration_count=2,
+            retrieval_duration_ms=[100, 120],
+            retrieval_expected_count=2,
+            **base,
+        ),
+        eval_metrics.EvalResult(
+            case_id="P95-4",
+            iteration_count=2,
+            retrieval_duration_ms=[100],
+            retrieval_expected_count=2,
+            **base,
+        ),
+    ]
+    report = eval_metrics.compute_report(results, gates=eval_metrics.DEFAULT_GATES)
+    assert report.retrieval_sample_count == 3
+    assert report.retrieval_missing_cases == ["P95-4"]
+    assert "部分评测题缺少单轮检索耗时数据" in report.gate_failures

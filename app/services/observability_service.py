@@ -63,7 +63,7 @@ def emit_agent_run_metric(
         fallback_count=fallback_count,
         token_used=token_used or 0,
     )
-    if status == "failed" or stop_reason == "internal_error":
+    if status == "failed" and stop_reason == "internal_error":
         emit_alert(
             "agent_internal_error",
             "P1",
