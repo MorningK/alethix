@@ -37,7 +37,33 @@ class SufficiencyDecision(BaseModel):
     new_queries: list[str] = Field(
         default_factory=list, max_length=3, description="建议的下一轮查询"
     )
+    need_neighbor_expand: bool = Field(
+        default=False,
+        description="缺口来自已命中分片的局部上下文时，请求回到相邻分片选择",
+    )
+    neighbor_reason: str = Field(default="", description="请求相邻分片补召时说明具体上下文缺口")
     reason: str = Field(description="判断理由")
+
+
+class NeighborToolCall(BaseModel):
+    """相邻分片查询工具的单次调用参数。"""
+
+    chunk_ids: list[str] = Field(
+        min_length=1,
+        max_length=2,
+        description="本轮已检出、相关但上下文不完整的 chunk_id，最多 2 个",
+    )
+    span: int = Field(default=1, ge=1, le=2, description="向前后各扩展的分片数")
+    reason: str = Field(default="", description="为什么需要补召相邻分片")
+
+
+class NeighborToolSelection(BaseModel):
+    """不支持原生工具调用时的 JSON 降级输出。"""
+
+    tool_calls: list[NeighborToolCall] = Field(
+        default_factory=list, max_length=1, description="最多一次相邻分片补召"
+    )
+    reason: str = Field(default="", description="不调用工具时说明原因")
 
 
 class CitationInput(BaseModel):

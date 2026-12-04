@@ -47,6 +47,7 @@ class IterationRecord(BaseModel):
     reason: str = ""
     missing_information: str | None = None
     retrieval_duration_ms: int = 0
+    neighbor_chunk_count: int = 0
 
 
 class AskResponse(BaseModel):

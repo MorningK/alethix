@@ -1,7 +1,8 @@
 """StateGraph 组装与编译单例。
 
-拓扑：START → plan_queries → retrieve_documents → analyze_evidence
-      → decide_next_step →(条件边)→ plan_queries | final_answer → END
+拓扑：START → plan_queries → retrieve_documents → select_neighbor_chunks
+      →(条件边)→ expand_neighbors → analyze_evidence
+      → decide_next_step →(条件边)→ select_neighbor_chunks | plan_queries | final_answer → END
 
 图结构见 prd/03-agent-design.md §2。编译一次、复用实例（AG-6.4）。
 """
@@ -17,11 +18,13 @@ from app.agents import runtime
 from app.agents.nodes import (
     analyze_evidence,
     decide_next_step,
+    expand_neighbors,
     final_answer,
     plan_queries,
     retrieve_documents,
+    select_neighbor_chunks,
 )
-from app.agents.routing import route_after_decide
+from app.agents.routing import route_after_decide, route_after_select_neighbor
 from app.agents.state import AgentState
 from app.core.config import get_settings
 
@@ -35,18 +38,30 @@ def build_graph(*, checkpointer: Any | None = None) -> Any:
 
     builder.add_node("plan_queries", plan_queries)
     builder.add_node("retrieve_documents", retrieve_documents)
+    builder.add_node("select_neighbor_chunks", select_neighbor_chunks)
+    builder.add_node("expand_neighbors", expand_neighbors)
     builder.add_node("analyze_evidence", analyze_evidence)
     builder.add_node("decide_next_step", decide_next_step)
     builder.add_node("final_answer", final_answer)
 
     builder.add_edge(START, "plan_queries")
     builder.add_edge("plan_queries", "retrieve_documents")
-    builder.add_edge("retrieve_documents", "analyze_evidence")
+    builder.add_edge("retrieve_documents", "select_neighbor_chunks")
+    builder.add_conditional_edges(
+        "select_neighbor_chunks",
+        route_after_select_neighbor,
+        {"expand_neighbors": "expand_neighbors", "analyze_evidence": "analyze_evidence"},
+    )
+    builder.add_edge("expand_neighbors", "analyze_evidence")
     builder.add_edge("analyze_evidence", "decide_next_step")
     builder.add_conditional_edges(
         "decide_next_step",
         route_after_decide,
-        {"plan_queries": "plan_queries", "final_answer": "final_answer"},
+        {
+            "select_neighbor_chunks": "select_neighbor_chunks",
+            "plan_queries": "plan_queries",
+            "final_answer": "final_answer",
+        },
     )
     builder.add_edge("final_answer", END)
 

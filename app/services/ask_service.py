@@ -573,6 +573,7 @@ async def run_single_ask(
                         reason=item.reason,
                         missing_information=item.missing_information,
                         retrieval_duration_ms=item.retrieval_duration_ms,
+                        neighbor_chunk_count=item.neighbor_chunk_count,
                     )
                     for item in research.iterations
                 ],

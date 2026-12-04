@@ -14,12 +14,19 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 
+from app.agents.tools import fetch_adjacent_chunks
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger, safe_extra
 from app.schemas.document import Citation as CitationDTO
+from app.services.llm_service import ToolInvocationResult, invoke_with_tools
 from app.services.retrieval_service import RetrievedChunk
 
 logger = get_logger(__name__)
+
+
+async def _call_neighbor_tool_selection(**kwargs: Any) -> ToolInvocationResult:
+    """注入唯一已注册工具，节点无需感知具体工具集合。"""
+    return await invoke_with_tools([fetch_adjacent_chunks], **kwargs)
 
 
 @dataclass(frozen=True)
@@ -28,7 +35,9 @@ class AgentDeps:
 
     settings: Settings
     call_structured: Callable[..., Awaitable[Any]]
+    call_with_tools: Callable[..., Awaitable[ToolInvocationResult]]
     retrieve: Callable[..., Awaitable[list[RetrievedChunk]]]
+    fetch_neighbors: Callable[..., Awaitable[list[RetrievedChunk]]]
     build_citations: Callable[..., tuple[list[CitationDTO], int]]
 
 
@@ -41,7 +50,9 @@ def build_agent_deps(settings: Settings | None = None) -> AgentDeps:
     return AgentDeps(
         settings=s,
         call_structured=invoke_structured,
+        call_with_tools=_call_neighbor_tool_selection,
         retrieve=retrieval_service.search,
+        fetch_neighbors=retrieval_service.fetch_neighbor_chunks,
         build_citations=citation_service.build_citations,
     )
 
@@ -72,6 +83,7 @@ def build_run_config(
                 "llm_call_count": 0,
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
+                "llm_duration_ms": 0,
                 "citation_filtered_count": 0,
                 "hits_by_id": {},
                 "filename_map": filename_map,
@@ -81,7 +93,9 @@ def build_run_config(
                 "history_findings": [],
             },
         },
-        "recursion_limit": rounds * 4 + 4,
+        "recursion_limit": rounds * 10
+        + (int(deps.settings.agent_neighbor_max_chunks) + 2 * rounds) * 4
+        + 8,
     }
 
 

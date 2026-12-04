@@ -35,6 +35,7 @@ class RetrievedEvent(BaseModel):
     retrieved_chunk_count: int = 0
     new_chunk_count: int = 0
     max_score: float = 0.0
+    neighbor_chunk_count: int = 0
 
 
 class ReasoningEvent(BaseModel):

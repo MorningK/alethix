@@ -130,6 +130,7 @@
   "queries": ["文档中提到的主要风险因素", "合规风险 数据安全 法律责任"],
   "retrieved_chunk_count": 18,
   "new_chunk_count": 18,
+  "neighbor_chunk_count": 2,
   "findings": [
     "文档第 3 页提到数据合规风险",
     "文档第 7 页提到供应链中断风险"
@@ -145,6 +146,7 @@
 | --- | --- |
 | `decision` | `continue` = 继续调研；`answer` = 判定充分并收尾 |
 | `new_chunk_count` | 相对历史的新增切片数，为 0 时会计入 `no_new_evidence` 判定 |
+| `neighbor_chunk_count` | 本轮由相邻分片补召工具新增、且实际进入证据集的切片数；未调用工具时为 0（可选字段，向后兼容） |
 
 ---
 
@@ -704,13 +706,14 @@ data: {"iteration":1,"queries":["文档中提到的主要风险因素"],"searche
 ```text
 id: 3
 event: retrieved
-data: {"iteration":1,"retrieved_chunk_count":10,"new_chunk_count":10,"max_score":0.82}
+data: {"iteration":1,"retrieved_chunk_count":10,"new_chunk_count":10,"max_score":0.82,"neighbor_chunk_count":2}
 ```
 
 | 字段 | 说明 |
 | --- | --- |
 | `new_chunk_count` | 相对历史的新增切片数；为 0 会计入 `no_new_evidence` 判定 |
 | `max_score` | 本轮最高检索分；低于阈值将触发 `low_relevance` |
+| `neighbor_chunk_count` | 本轮相邻分片补召后实际进入证据集的切片数；未调用工具时为 0（可选字段） |
 
 #### `reasoning`
 
@@ -756,7 +759,7 @@ data: {"iteration":1,"queries":["文档中提到的主要风险因素"],"searche
 
 id: 3
 event: retrieved
-data: {"iteration":1,"retrieved_chunk_count":10,"new_chunk_count":10,"max_score":0.82}
+data: {"iteration":1,"retrieved_chunk_count":10,"new_chunk_count":10,"max_score":0.82,"neighbor_chunk_count":2}
 
 id: 4
 event: reasoning
@@ -768,7 +771,7 @@ data: {"iteration":2,"queries":["风险等级 高 中 低","风险应对措施 �
 
 id: 6
 event: retrieved
-data: {"iteration":2,"retrieved_chunk_count":14,"new_chunk_count":9,"max_score":0.77}
+data: {"iteration":2,"retrieved_chunk_count":14,"new_chunk_count":9,"max_score":0.77,"neighbor_chunk_count":0}
 
 id: 7
 event: reasoning

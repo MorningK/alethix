@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from types import SimpleNamespace
 
-from app.agents.schemas import PlanQueriesOutput, SufficiencyDecision
+from app.agents.schemas import NeighborToolSelection, PlanQueriesOutput, SufficiencyDecision
 from app.core.config import Settings
 from app.schemas.answer import GeneratedAnswer
 from app.services import llm_service
@@ -206,3 +207,217 @@ async def test_invoke_structured_estimates_missing_prompt_tokens(monkeypatch):
     assert isinstance(result.payload, PlanQueriesOutput)
     assert result.prompt_tokens > 0
     assert result.token_used > 2
+
+
+async def test_invoke_with_tools_parses_native_tool_calls(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="app.services.llm_service")
+    response = SimpleNamespace(
+        content="",
+        tool_calls=[
+            {
+                "name": "fetch_adjacent_chunks",
+                "args": {"chunk_ids": ["chunk-1"], "span": 1, "reason": "上下文不完整"},
+                "id": "call-1",
+            }
+        ],
+        usage_metadata={"input_tokens": 5, "output_tokens": 2},
+    )
+
+    class Chat:
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            return response
+
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: Chat())
+    result = await llm_service.invoke_with_tools(
+        [SimpleNamespace(name="fetch_adjacent_chunks")],
+        fallback_schema=NeighborToolSelection,
+        messages=[("user", "是否需要补召？")],
+        settings=_settings(),
+        node="select_neighbor_chunks",
+    )
+
+    assert result.tool_calls[0]["args"]["chunk_ids"] == ["chunk-1"]
+    assert result.payload is None
+    assert result.fallback_count == 0
+    record = next(item for item in caplog.records if item.getMessage() == "LLM 调用")
+    assert record.node == "select_neighbor_chunks"
+    assert record.step == "native_tools"
+    assert record.status == "success"
+    assert record.payload_type == "tool_calls"
+    assert record.tool_call_count == 1
+    assert record.prompt_tokens == 5
+    assert record.completion_tokens == 2
+    assert record.duration_ms >= 0
+
+
+async def test_invoke_with_tools_falls_back_to_json_when_tools_unsupported(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="app.services.llm_service")
+
+    class Chat:
+        def bind_tools(self, tools):
+            raise AttributeError("bind_tools unsupported")
+
+        async def ainvoke(self, messages):
+            return FakeResponse(
+                '{"tool_calls":[{"chunk_ids":["chunk-1"],"span":1,"reason":"缺依据"}],"reason":""}'
+            )
+
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: Chat())
+    result = await llm_service.invoke_with_tools(
+        [SimpleNamespace(name="fetch_adjacent_chunks")],
+        fallback_schema=NeighborToolSelection,
+        messages=[("user", "是否需要补召？")],
+        settings=_settings(),
+        node="select_neighbor_chunks",
+    )
+
+    assert isinstance(result.payload, NeighborToolSelection)
+    assert result.payload.tool_calls[0].chunk_ids == ["chunk-1"]
+    assert result.tool_calls == []
+    record = next(item for item in caplog.records if item.getMessage() == "LLM 调用")
+    assert record.step == "native_tools_json"
+    assert record.status == "success"
+    assert record.payload_type == "NeighborToolSelection"
+    assert record.tool_call_count == 1
+
+
+async def test_invoke_structured_logs_metadata_without_prompt(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="app.services.llm_service")
+    secret = "绝密提示词不应出现在日志"
+
+    class LLM:
+        async def ainvoke(self, messages):
+            assert secret in messages[0][1]
+            return FakeResponse(
+                '{"queries": ["风险"]}', usage={"input_tokens": 5, "output_tokens": 2}
+            )
+
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: LLM())
+
+    result = await llm_service.invoke_structured(
+        PlanQueriesOutput,
+        messages=[("system", secret), ("user", "生成查询")],
+        settings=_settings(),
+        node="plan_queries",
+    )
+
+    assert isinstance(result.payload, PlanQueriesOutput)
+    records = [item for item in caplog.records if item.getMessage() == "LLM 调用"]
+    assert len(records) == 1
+    record = records[0]
+    assert record.node == "plan_queries"
+    assert record.step == "primary_json_mode"
+    assert record.attempt == 0
+    assert record.status == "success"
+    assert record.model_role == "primary"
+    assert record.duration_ms >= 0
+    assert record.prompt_tokens == 5
+    assert record.completion_tokens == 2
+    assert record.token_used == 7
+    assert record.token_source == "usage_metadata"
+    assert record.payload_type == "PlanQueriesOutput"
+    assert secret not in caplog.text
+
+
+async def test_invoke_structured_logs_each_retry_step(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="app.services.llm_service")
+    responses = [
+        FakeResponse("不是 JSON"),
+        FakeResponse('{"queries": ["风险"]}'),
+    ]
+
+    class LLM:
+        async def ainvoke(self, messages):
+            return responses.pop(0)
+
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: LLM())
+
+    await llm_service.invoke_structured(
+        PlanQueriesOutput,
+        messages=[("user", "生成查询")],
+        settings=_settings(),
+        node="plan_queries",
+    )
+
+    records = [item for item in caplog.records if item.getMessage() == "LLM 调用"]
+    assert [record.step for record in records] == ["primary_json_mode", "primary_retry"]
+    assert [record.status for record in records] == ["parse_failed", "success"]
+    assert all(record.attempt == index for index, record in enumerate(records))
+
+
+def test_parse_failure_log_has_no_response_snippet(caplog):
+    caplog.set_level(logging.WARNING, logger="app.services.llm_service")
+    secret = "响应正文不应出现在日志"
+
+    llm_service._log_parse_failure(
+        node="plan_queries", attempt=0, candidate_count=0, has_fence=False
+    )
+
+    record = next(item for item in caplog.records if item.getMessage() == "结构化输出解析失败")
+    assert "snippet" not in record.__dict__
+    assert secret not in caplog.text
+
+
+async def test_invoke_structured_counts_failed_attempt_duration(monkeypatch):
+    class LLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def ainvoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                await asyncio.sleep(0.01)
+                raise RuntimeError("timeout")
+            return FakeResponse(
+                '{"queries": ["风险"]}', usage={"input_tokens": 4, "output_tokens": 2}
+            )
+
+    llm = LLM()
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: llm)
+
+    result = await llm_service.invoke_structured(
+        PlanQueriesOutput,
+        messages=[("user", "生成查询")],
+        settings=_settings(),
+        node="plan_queries",
+    )
+
+    assert isinstance(result.payload, PlanQueriesOutput)
+    assert result.fallback_count == 1
+    assert result.duration_ms >= 10
+
+
+def test_usage_estimates_native_tool_call_tokens():
+    response = SimpleNamespace(
+        content="",
+        tool_calls=[
+            {
+                "name": "fetch_adjacent_chunks",
+                "args": {"chunk_ids": ["chunk-1"], "reason": "上下文不完整"},
+            }
+        ],
+        usage_metadata=None,
+    )
+
+    prompt, completion = llm_service._usage(response)
+
+    assert prompt == 0
+    assert completion > 0
+
+
+def test_extract_tool_calls_does_not_log_unregistered_name(caplog):
+    caplog.set_level(logging.WARNING, logger="app.services.llm_service")
+    untrusted_name = "x" * 200
+    response = SimpleNamespace(tool_calls=[{"name": untrusted_name, "args": {}, "id": "call-1"}])
+
+    calls = llm_service._extract_tool_calls(
+        response, [SimpleNamespace(name="fetch_adjacent_chunks")]
+    )
+
+    assert calls == []
+    record = next(item for item in caplog.records if item.getMessage() == "忽略未注册的工具调用")
+    assert record.reason == "unregistered"
+    assert untrusted_name not in caplog.text

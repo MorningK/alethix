@@ -27,6 +27,7 @@ export type ResearchEvent =
       retrieved_chunk_count: number;
       new_chunk_count: number;
       max_score: number;
+      neighbor_chunk_count?: number;
     }
   | {
       type: 'reasoning';
@@ -65,6 +66,7 @@ export interface TimelineNode {
   retrieved_chunk_count?: number;
   new_chunk_count?: number;
   max_score?: number;
+  neighbor_chunk_count?: number;
   decision?: 'continue' | 'answer';
   reason?: string;
   missing_information?: string;

@@ -136,6 +136,9 @@ class AgentState(TypedDict):
 | `next_queries` | 覆盖 | NODE-4 | NODE-1 |
 | `is_sufficient` | 覆盖 | NODE-4 | 路由 |
 | `no_new_evidence_rounds` | 覆盖 | NODE-3 | 路由 |
+| `neighbor_expand_requested` | 覆盖 | NODE-4 | 路由 / NODE-2A |
+| `neighbor_empty_expansion_count` | 覆盖 | NODE-2A / NODE-2B | NODE-2A（连续零产出短路） |
+| `pending_decision` | 覆盖 | NODE-4 | NODE-4（合并同轮迭代记录） |
 | `token_used` | 覆盖 | 各 LLM 节点 | 路由 |
 | `stop_reason` | 覆盖 | NODE-1 / NODE-2 / 路由 | 路由 / NODE-5 |
 | `iterations` | `operator.add` | NODE-4 | 服务层落库 |
@@ -152,9 +155,14 @@ flowchart TD
     START([START]) --> PLAN
     PLAN["NODE-1 plan_queries<br/>规划本轮检索查询"]
     PLAN --> RET["NODE-2 retrieve_documents<br/>Qdrant 检索 + 合并去重"]
-    RET --> ANA["NODE-3 analyze_evidence<br/>提取发现 / 冲突"]
+    RET --> SEL["NODE-2A select_neighbor_chunks<br/>LLM 自主选择邻居补召"]
+    SEL --> NR{{"route_after_select_neighbor"}}
+    NR -->|"有工具调用"| EXP["NODE-2B expand_neighbors<br/>按 chunk_index 补召并合并"]
+    NR -->|"无工具调用"| ANA["NODE-3 analyze_evidence<br/>提取发现 / 冲突"]
+    EXP --> ANA
     ANA --> DEC["NODE-4 decide_next_step<br/>判断证据是否充分"]
     DEC --> ROUTE{{"route_after_decide<br/>终止策略求值"}}
+    ROUTE -->|"回退补召"| SEL
     ROUTE -->|"continue"| PLAN
     ROUTE -->|"answer"| FIN["NODE-5 final_answer<br/>生成带引用的答案"]
     FIN --> END([END])
@@ -175,19 +183,31 @@ builder = StateGraph(AgentState)
 
 builder.add_node("plan_queries", plan_queries)
 builder.add_node("retrieve_documents", retrieve_documents)
+builder.add_node("select_neighbor_chunks", select_neighbor_chunks)
+builder.add_node("expand_neighbors", expand_neighbors)
 builder.add_node("analyze_evidence", analyze_evidence)
 builder.add_node("decide_next_step", decide_next_step)
 builder.add_node("final_answer", final_answer)
 
 builder.add_edge(START, "plan_queries")
 builder.add_edge("plan_queries", "retrieve_documents")
-builder.add_edge("retrieve_documents", "analyze_evidence")
+builder.add_edge("retrieve_documents", "select_neighbor_chunks")
+builder.add_conditional_edges(
+    "select_neighbor_chunks",
+    route_after_select_neighbor,
+    {"expand_neighbors": "expand_neighbors", "analyze_evidence": "analyze_evidence"},
+)
+builder.add_edge("expand_neighbors", "analyze_evidence")
 builder.add_edge("analyze_evidence", "decide_next_step")
 
 builder.add_conditional_edges(
     "decide_next_step",
     route_after_decide,
-    {"plan_queries": "plan_queries", "final_answer": "final_answer"},
+    {
+        "select_neighbor_chunks": "select_neighbor_chunks",
+        "plan_queries": "plan_queries",
+        "final_answer": "final_answer",
+    },
 )
 builder.add_edge("final_answer", END)
 
@@ -284,8 +304,8 @@ class PlanQueriesOutput(BaseModel):
 3. 调用 LLM 提取发现。
 4. 校验 `used_chunk_ids`：过滤掉不在本轮 `retrieved_chunks` 中的 `chunk_id`（防幻觉）。
 5. 计算新增证据：本轮 `used_chunk_ids` 与历史 `used_chunk_ids` 的差集。
-   - 差集为空且 `findings` 无新增 → `no_new_evidence_rounds += 1`
-   - 否则 → `no_new_evidence_rounds = 0`
+   - 同一轮可能多次执行分析（决策回退补召后重跑），findings / conflicts / new_chunk_count 在轮次级累计，并在下一次 `retrieve_documents` 时重置。
+   - `no_new_evidence_rounds` 按**轮**统计：本轮所有分析都无新增证据时在轮次起始值上 +1；只要本轮出现过新增证据，就重置为 0，而不是沿用轮次起始值。
 
 **输出模型**
 
@@ -321,9 +341,11 @@ class AnalyzeEvidenceOutput(BaseModel):
 **处理逻辑**
 
 1. 若 `stop_reason` 已置位，跳过 LLM 调用，直接产出 `decision="answer"` 的记录。
-2. 输入：原始问题、累积 `findings`、累积 `conflicts`、`searched_queries`、当前轮次、最大轮次。
-3. 输出充分性判断；若不足，同时给出 `missing_information` 与 `next_queries`。
-4. 追加一条 `IterationRecord` 到 `iterations`。
+2. 输入：原始问题、累积 `findings`、累积 `conflicts`、`searched_queries`、当前轮次、最大轮次、可补召分片摘要。
+3. 输出充分性判断；若不足，给出 `missing_information`，并二选一：
+   - `need_neighbor_expand=true`：缺口来自局部上下文，回到 `select_neighbor_chunks`；
+   - `need_neighbor_expand=false`：生成 1~3 条 `new_queries`，回到 `plan_queries`。
+4. 回退补召时暂不追加 `IterationRecord`，理由存入 `pending_decision`；同轮最后一次决策时合并为唯一记录。
 
 **输出模型**
 
@@ -332,6 +354,8 @@ class SufficiencyDecision(BaseModel):
     is_sufficient: bool = Field(description="当前证据是否足以回答用户问题")
     missing_information: str = Field(default="", description="若不足，说明缺少什么信息")
     new_queries: list[str] = Field(default=[], max_length=3, description="若不足，建议的下一轮查询")
+    need_neighbor_expand: bool = Field(default=False, description="是否回退到相邻分片选择")
+    neighbor_reason: str = Field(default="", description="请求相邻分片补召时的具体缺口")
     reason: str = Field(description="判断理由")
 ```
 
@@ -342,7 +366,9 @@ class SufficiencyDecision(BaseModel):
     "is_sufficient": decision.is_sufficient,
     "missing_information": decision.missing_information,
     "next_queries": decision.new_queries,
-    "iterations": [IterationRecord(...)],     # reducer 累积
+    "iterations": [IterationRecord(...)] if not need_neighbor_expand else [],
+    "neighbor_expand_requested": need_neighbor_expand,
+    "pending_decision": {...} if need_neighbor_expand else None,
     "token_used": state["token_used"] + usage,
     "status": "deciding",
 }
@@ -383,8 +409,8 @@ class FinalAnswerOutput(BaseModel):
 `route_after_decide` 是**纯函数**：只读状态，不产生副作用，按固定优先级求值终止条件，命中即短路返回。
 
 ```python
-def route_after_decide(state: AgentState) -> Literal["plan_queries", "final_answer"]:
-    """按优先级求值终止条件，命中则收尾，否则继续下一轮。"""
+def route_after_decide(state: AgentState) -> Literal["select_neighbor_chunks", "plan_queries", "final_answer"]:
+    """按优先级求值终止条件；无终止时可回退补召或继续下一轮。"""
 
     # 1. 前置节点已判定终止
     if state["stop_reason"] in ("no_new_queries", "low_relevance"):
@@ -412,6 +438,10 @@ def route_after_decide(state: AgentState) -> Literal["plan_queries", "final_answ
     if monotonic() - state["started_at"] >= state["timeout_seconds"]:
         state["stop_reason"] = "budget_exceeded"
         return "final_answer"
+
+    # 6. 决策请求且仍有候选/预算时，回到相邻分片选择
+    if state["neighbor_expand_requested"] and can_expand_neighbors(state):
+        return "select_neighbor_chunks"
 
     return "plan_queries"
 ```
@@ -485,7 +515,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | AG-1.5 | **MVP**：纯 Dense 检索，每查询召回 `AGENT_TOP_K_PER_QUERY = 10` 条，多查询合并后截断至 `AGENT_MAX_EVIDENCE_PER_ROUND = 12` 条。 |
 | AG-1.6 | 多查询结果按 `chunk_id` 合并去重，同一 `chunk_id` 保留**最高分**。 |
 | AG-1.7 | 同一 `query` 的 Embedding 结果在 Redis 缓存 24h（键 `emb:q:{hash}`），降低重复调用（NFR-5.3）。 |
-| AG-1.8 | **相邻切片召回（可选增强）**：当某切片分数显著高于均值时，按 `doc_id + chunk_index ∈ [i-1, i+1]` 补召上下文，合并进证据集。对长文档理解帮助明显。 |
+| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文；已在本轮证据中的分片在应用上限前排除，补召结果在 `agent_max_evidence_per_round` 中预留名额，确保进入同轮证据集。`decide_next_step` 判定缺口来自局部上下文时可回退到 `select_neighbor_chunks`，不消耗新轮次。通过最多 2 个锚点、最多 6 个新增分片、已扩展锚点去重与连续 2 次零产出短路控制成本；空 LLM 选择与真实补召无新增均计入零产出短路；调用次数不设固定上限，由最大轮次、Token 预算与超时兜底。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
 | AG-1.9 | **Rerank 接入位（阶段三）**：初筛召回放宽至 20~50 条，经 Rerank 精排后保留 8~12 条。接口保持 `RetrievalService.search()` 不变，内部切换实现。 |
 | AG-1.10 | **混合检索接入位（阶段三）**：Dense + Sparse(BM25) 双路召回后 RRF 融合。对合同、法规、技术文档（专有名词与条款号密集）收益显著。 |
 
@@ -734,9 +764,29 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | --- | --- |
 | AG-4.1 | `PlanQueriesOutput.queries` 必须 1~3 条，且不得为空字符串；非法项直接剔除。 |
 | AG-4.2 | `AnalyzeEvidenceOutput.used_chunk_ids` 必须命中本轮 `retrieved_chunks`；未命中剔除（防幻觉的第一道闸）。 |
-| AG-4.3 | `SufficiencyDecision` 若 `is_sufficient=True` 则 `new_queries` 必须为空；反之必须非空。矛盾时以 `is_sufficient` 为准并修正 `new_queries`。 |
+| AG-4.3 | `SufficiencyDecision` 若 `is_sufficient=True` 则 `new_queries` 必须为空；若为 `False`，须给出 `new_queries` 或 `need_neighbor_expand=True`，两者可二选一。矛盾时以 `is_sufficient` 为准并修正。 |
 | AG-4.4 | `FinalAnswerOutput.citations` 必须命中 `used_chunk_ids`；未命中剔除（防幻觉的第二道闸）。 |
 | AG-4.5 | 所有降级事件需记录日志与指标 `llm_structured_output_fallback_total{node=...}`，便于发现模型能力退化。 |
+
+### 8.4 LLM 调用日志（AG-4.6）
+
+每一次真实 `ainvoke` 均输出一条 `LLM 调用` 结构化日志；每个节点在 `_account()` 中再输出一条 `LLM 节点汇总` 日志，并累加运行期指标 `llm_duration_ms`。
+
+| 字段 | 说明 |
+| --- | --- |
+| `node` | 调用节点：`plan_queries` / `select_neighbor_chunks` / `analyze_evidence` / `decide_next_step` / `final_answer` |
+| `step` | 降级步骤：`primary_json_mode`、`primary_retry`、`fallback_model`、`native_tools`、`native_tools_retry`、`tools_fallback_model`；端点参数降级追加 `_no_json` 或 `_json` 后缀 |
+| `attempt` | 当前降级尝试序号，从 0 开始 |
+| `status` | `success` / `parse_failed` / `error` |
+| `model_role` | `primary` / `fallback` |
+| `duration_ms` | 本次 `ainvoke` 耗时；节点汇总日志中为整节点累计耗时 |
+| `prompt_tokens` / `completion_tokens` / `token_used` | token 明细与合计 |
+| `token_source` | `usage_metadata`（端点上报）或 `estimated`（本地估算） |
+| `payload_type` / `tool_call_count` | 输出结构类型与工具调用数量 |
+
+| ID | 规则 |
+| --- | --- |
+| AG-4.6 | LLM 调用日志只记录结构化元数据；严禁记录 Prompt、消息正文、文档分片、模型响应正文、工具参数正文、API key 与 base_url。解析失败日志同样不得携带响应片段。 |
 
 ---
 
@@ -763,7 +813,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | --- | --- | --- |
 | （图启动） | `started` | `agent_run_id`、`session_id`、`question` |
 | `plan_queries` | `iteration` | `iteration`、`queries` |
-| `retrieve_documents` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score` |
+| `retrieve_documents` → `analyze_evidence` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score`、`neighbor_chunk_count`；同一 iteration 仅推送一次，决策回退导致的重复分析不重复推送 |
 | `analyze_evidence` | （并入 `reasoning`） | `findings`、`conflicts` |
 | `decide_next_step` | `reasoning` | `decision`、`reason`、`missing_information` |
 | `final_answer` | `final_answer` | `answer`、`confidence`、`citations`、`stop_reason` |

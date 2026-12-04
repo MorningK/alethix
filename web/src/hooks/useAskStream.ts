@@ -86,6 +86,7 @@ export function useAskStream() {
                     retrieved_chunk_count: event.retrieved_chunk_count,
                     new_chunk_count: event.new_chunk_count,
                     max_score: event.max_score,
+                    neighbor_chunk_count: event.neighbor_chunk_count ?? 0,
                   }
                 : {
                     ...last,
