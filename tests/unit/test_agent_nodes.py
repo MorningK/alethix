@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from time import monotonic
 from types import SimpleNamespace
 
@@ -50,11 +51,36 @@ async def _retrieve(**kwargs) -> list[ServiceHit]:
     return []
 
 
-def _config(llm: FakeLLM, *, retrieve=_retrieve, settings=None, hits=None) -> dict:
+async def _no_tool_selection(**kwargs):
+    return SimpleNamespace(
+        payload=None,
+        tool_calls=[],
+        token_used=0,
+        fallback_count=0,
+        prompt_tokens=0,
+        completion_tokens=0,
+    )
+
+
+async def _no_fetch_neighbors(**kwargs) -> list[ServiceHit]:
+    return []
+
+
+def _config(
+    llm: FakeLLM,
+    *,
+    retrieve=_retrieve,
+    settings=None,
+    hits=None,
+    call_with_tools=_no_tool_selection,
+    fetch_neighbors=_no_fetch_neighbors,
+) -> dict:
     deps = runtime.AgentDeps(
         settings=settings or _settings(),
         call_structured=llm,
+        call_with_tools=call_with_tools,
         retrieve=retrieve,
+        fetch_neighbors=fetch_neighbors,
         build_citations=citation_service.build_citations,
     )
     return {
@@ -98,6 +124,11 @@ def _state(**overrides) -> dict:
         next_queries=[],
         is_sufficient=False,
         no_new_evidence_rounds=0,
+        neighbor_tool_calls=[],
+        neighbor_call_count=0,
+        neighbor_total_chunk_count=0,
+        neighbor_chunk_count=0,
+        neighbor_expanded_chunk_ids=[],
         token_used=0,
         started_at=monotonic(),
         iterations=[],
@@ -384,3 +415,157 @@ async def test_decide_next_step_records_score_and_missing_information():
     record = result["iterations"][0]
     assert record.max_score == 0.8
     assert record.missing_information == "缺少风险等级"
+
+
+async def test_select_neighbor_chunks_uses_llm_tool_call():
+    calls: list[dict] = []
+
+    async def _select(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[
+                {
+                    "name": "fetch_adjacent_chunks",
+                    "args": {
+                        "chunk_ids": ["chunk-1", "fake-chunk"],
+                        "span": 3,
+                        "reason": "只有结论没有依据",
+                    },
+                    "id": "call-1",
+                }
+            ],
+            token_used=4,
+            fallback_count=0,
+            prompt_tokens=2,
+            completion_tokens=2,
+        )
+
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ]
+    )
+    config = _config(
+        FakeLLM(),
+        call_with_tools=_select,
+        settings=_settings(agent_neighbor_span=2, agent_neighbor_max_anchors=2),
+    )
+
+    result = await nodes.select_neighbor_chunks(state, config)
+
+    assert calls[0]["fallback_schema"].__name__ == "NeighborToolSelection"
+    assert result["neighbor_tool_calls"] == [
+        {"chunk_ids": ["chunk-1"], "span": 2, "reason": "只有结论没有依据"}
+    ]
+    assert result["token_used"] == 4
+
+
+async def test_select_neighbor_chunks_skips_when_call_budget_exhausted():
+    invoked = False
+
+    async def _select(**kwargs):
+        nonlocal invoked
+        invoked = True
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[],
+            token_used=0,
+            fallback_count=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    config = _config(
+        FakeLLM(),
+        call_with_tools=_select,
+        settings=_settings(agent_neighbor_max_calls=2),
+    )
+    result = await nodes.select_neighbor_chunks(
+        _state(neighbor_call_count=2, retrieved_chunks=[]), config
+    )
+    assert invoked is False
+    assert result["neighbor_tool_calls"] == []
+
+
+async def test_expand_neighbors_merges_evidence_and_records_metrics():
+    captured: dict = {}
+
+    async def _fetch(**kwargs):
+        captured.update(kwargs)
+        return [
+            ServiceHit(
+                chunk_id="chunk-2",
+                document_id="doc-1",
+                content="风险等级为高。",
+                score=0.64,
+                chunk_index=4,
+                source="neighbor",
+            )
+        ]
+
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
+        neighbor_tool_calls=[{"chunk_ids": ["chunk-1"], "span": 1, "reason": "缺依据"}],
+    )
+    config = _config(
+        FakeLLM(),
+        fetch_neighbors=_fetch,
+        settings=_settings(agent_max_evidence_per_round=5, agent_neighbor_max_chunks=6),
+    )
+
+    result = await nodes.expand_neighbors(state, config)
+
+    assert captured["user_id"] == USER_ID
+    assert captured["document_ids"] == ["doc-1"]
+    assert [chunk.chunk_id for chunk in result["retrieved_chunks"]] == ["chunk-1", "chunk-2"]
+    assert result["neighbor_chunk_count"] == 1
+    assert result["neighbor_call_count"] == 1
+    assert result["neighbor_total_chunk_count"] == 1
+    assert result["neighbor_expanded_chunk_ids"] == ["chunk-1"]
+    assert "chunk-2" in config["configurable"]["metrics"]["hits_by_id"]
+
+
+async def test_account_accumulates_duration_and_logs_summary(caplog):
+    caplog.set_level(logging.INFO, logger="app.agents.nodes")
+    config = _config(FakeLLM())
+    result = SimpleNamespace(
+        token_used=8,
+        fallback_count=1,
+        prompt_tokens=5,
+        completion_tokens=3,
+        duration_ms=25,
+    )
+
+    token_used = nodes._account(result, _state(token_used=10), config, step="plan_queries")
+
+    metrics = config["configurable"]["metrics"]
+    assert token_used == 18
+    assert metrics["llm_duration_ms"] == 25
+    assert metrics["llm_call_count"] == 1
+    record = next(item for item in caplog.records if item.getMessage() == "LLM 节点汇总")
+    assert record.node == "plan_queries"
+    assert record.step == "plan_queries"
+    assert record.duration_ms == 25
+    assert record.total_duration_ms == 25
+    assert record.prompt_tokens == 5
+    assert record.completion_tokens == 3
+    assert record.token_used == 8
+    assert record.fallback_count == 1
+    assert record.llm_call_count == 1

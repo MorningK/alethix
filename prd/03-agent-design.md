@@ -152,7 +152,11 @@ flowchart TD
     START([START]) --> PLAN
     PLAN["NODE-1 plan_queries<br/>规划本轮检索查询"]
     PLAN --> RET["NODE-2 retrieve_documents<br/>Qdrant 检索 + 合并去重"]
-    RET --> ANA["NODE-3 analyze_evidence<br/>提取发现 / 冲突"]
+    RET --> SEL["NODE-2A select_neighbor_chunks<br/>LLM 自主选择邻居补召"]
+    SEL --> NR{{"route_after_select_neighbor"}}
+    NR -->|"有工具调用"| EXP["NODE-2B expand_neighbors<br/>按 chunk_index 补召并合并"]
+    NR -->|"无工具调用"| ANA["NODE-3 analyze_evidence<br/>提取发现 / 冲突"]
+    EXP --> ANA
     ANA --> DEC["NODE-4 decide_next_step<br/>判断证据是否充分"]
     DEC --> ROUTE{{"route_after_decide<br/>终止策略求值"}}
     ROUTE -->|"continue"| PLAN
@@ -175,13 +179,21 @@ builder = StateGraph(AgentState)
 
 builder.add_node("plan_queries", plan_queries)
 builder.add_node("retrieve_documents", retrieve_documents)
+builder.add_node("select_neighbor_chunks", select_neighbor_chunks)
+builder.add_node("expand_neighbors", expand_neighbors)
 builder.add_node("analyze_evidence", analyze_evidence)
 builder.add_node("decide_next_step", decide_next_step)
 builder.add_node("final_answer", final_answer)
 
 builder.add_edge(START, "plan_queries")
 builder.add_edge("plan_queries", "retrieve_documents")
-builder.add_edge("retrieve_documents", "analyze_evidence")
+builder.add_edge("retrieve_documents", "select_neighbor_chunks")
+builder.add_conditional_edges(
+    "select_neighbor_chunks",
+    route_after_select_neighbor,
+    {"expand_neighbors": "expand_neighbors", "analyze_evidence": "analyze_evidence"},
+)
+builder.add_edge("expand_neighbors", "analyze_evidence")
 builder.add_edge("analyze_evidence", "decide_next_step")
 
 builder.add_conditional_edges(
@@ -485,7 +497,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | AG-1.5 | **MVP**：纯 Dense 检索，每查询召回 `AGENT_TOP_K_PER_QUERY = 10` 条，多查询合并后截断至 `AGENT_MAX_EVIDENCE_PER_ROUND = 12` 条。 |
 | AG-1.6 | 多查询结果按 `chunk_id` 合并去重，同一 `chunk_id` 保留**最高分**。 |
 | AG-1.7 | 同一 `query` 的 Embedding 结果在 Redis 缓存 24h（键 `emb:q:{hash}`），降低重复调用（NFR-5.3）。 |
-| AG-1.8 | **相邻切片召回（可选增强）**：当某切片分数显著高于均值时，按 `doc_id + chunk_index ∈ [i-1, i+1]` 补召上下文，合并进证据集。对长文档理解帮助明显。 |
+| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文，合并进同轮证据集；通过每轮一次选择、最多 2 个锚点、全程最多 2 次调用与最多 6 个新增分片控制成本。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
 | AG-1.9 | **Rerank 接入位（阶段三）**：初筛召回放宽至 20~50 条，经 Rerank 精排后保留 8~12 条。接口保持 `RetrievalService.search()` 不变，内部切换实现。 |
 | AG-1.10 | **混合检索接入位（阶段三）**：Dense + Sparse(BM25) 双路召回后 RRF 融合。对合同、法规、技术文档（专有名词与条款号密集）收益显著。 |
 
@@ -738,6 +750,26 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | AG-4.4 | `FinalAnswerOutput.citations` 必须命中 `used_chunk_ids`；未命中剔除（防幻觉的第二道闸）。 |
 | AG-4.5 | 所有降级事件需记录日志与指标 `llm_structured_output_fallback_total{node=...}`，便于发现模型能力退化。 |
 
+### 8.4 LLM 调用日志（AG-4.6）
+
+每一次真实 `ainvoke` 均输出一条 `LLM 调用` 结构化日志；每个节点在 `_account()` 中再输出一条 `LLM 节点汇总` 日志，并累加运行期指标 `llm_duration_ms`。
+
+| 字段 | 说明 |
+| --- | --- |
+| `node` | 调用节点：`plan_queries` / `select_neighbor_chunks` / `analyze_evidence` / `decide_next_step` / `final_answer` |
+| `step` | 降级步骤：`primary_json_mode`、`primary_retry`、`fallback_model`、`native_tools`、`native_tools_retry`、`tools_fallback_model`；端点参数降级追加 `_no_json` 或 `_json` 后缀 |
+| `attempt` | 当前降级尝试序号，从 0 开始 |
+| `status` | `success` / `parse_failed` / `error` |
+| `model_role` | `primary` / `fallback` |
+| `duration_ms` | 本次 `ainvoke` 耗时；节点汇总日志中为整节点累计耗时 |
+| `prompt_tokens` / `completion_tokens` / `token_used` | token 明细与合计 |
+| `token_source` | `usage_metadata`（端点上报）或 `estimated`（本地估算） |
+| `payload_type` / `tool_call_count` | 输出结构类型与工具调用数量 |
+
+| ID | 规则 |
+| --- | --- |
+| AG-4.6 | LLM 调用日志只记录结构化元数据；严禁记录 Prompt、消息正文、文档分片、模型响应正文、工具参数正文、API key 与 base_url。解析失败日志同样不得携带响应片段。 |
+
 ---
 
 ## 9. 流式输出设计
@@ -763,7 +795,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | --- | --- | --- |
 | （图启动） | `started` | `agent_run_id`、`session_id`、`question` |
 | `plan_queries` | `iteration` | `iteration`、`queries` |
-| `retrieve_documents` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score` |
+| `retrieve_documents` → `analyze_evidence` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score`、`neighbor_chunk_count` |
 | `analyze_evidence` | （并入 `reasoning`） | `findings`、`conflicts` |
 | `decide_next_step` | `reasoning` | `decision`、`reason`、`missing_information` |
 | `final_answer` | `final_answer` | `answer`、`confidence`、`citations`、`stop_reason` |

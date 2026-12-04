@@ -272,8 +272,11 @@ Qdrant 存储格式跨版本不保证兼容。`docker-compose.yml` 中固定为 
 M1 已打通「上传 → 解析 → 切片 → 向量化 → 入库」链路（API-2 ~ API-5 + ingest worker）。
 M2 已实现 API-1 创建会话与 API-6 单次问答：单次 embedding + Qdrant 检索 + 带引用答案，
 引用只从命中切片白名单生成。
-M3 已将 API-6 内部编排升级为 LangGraph 五节点状态机：查询规划 → 并发检索 → 证据分析 →
-充分性决策 → 带引用终答；证据不足时自动追查，命中七类终止策略之一即收尾。
+M3 已将 API-6 内部编排升级为 LangGraph 七节点状态机：查询规划 → 并发检索 →
+**邻居补召工具选择与执行（可选）** → 证据分析 → 充分性决策 → 带引用终答；证据不足时自动追查，
+命中七类终止策略之一即收尾。LLM 可通过 `fetch_adjacent_chunks` 工具选择“相关但上下文不完整”的命中分片，
+服务端按 `doc_id + chunk_index` 批量补召前后邻居，补召结果进入同一轮证据分析与引用白名单；
+调用次数、锚点数与新增分片数均有上限，补召分片降权计分且不抬高 `max_score`。
 迁移 `0003_langgraph_checkpoints` 由 Alembic 管理 LangGraph checkpointer 表。
 
 M4 已实现 API-7 `POST /ask/stream`（SSE）与 API-8 会话历史：流式按 `started →
@@ -363,7 +366,9 @@ SSE 事件优先存于 Redis 以支持多 worker 重放；Redis 故障期间自�
 
 ### 8. M5 评测、观测与对账验证
 
-评测集与指标口径见 [`tests/eval/README.md`](./tests/eval/README.md)。完整评测需要运行中的后端与可用模型：
+评测集与指标口径见 [`tests/eval/README.md`](./tests/eval/README.md)。完整评测需要运行中的后端与可用模型。
+
+LLM 调用会逐次输出结构化日志，记录 `node`、`step`、`duration_ms` 与 token 明细（含降级重试）；节点级日志同时累加 `llm_duration_ms`。日志不包含 Prompt、文档正文或模型响应正文。
 
 ```bash
 uv run python scripts/check_eval_setup.py     # CI 轻量自检

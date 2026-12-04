@@ -155,6 +155,7 @@ export function toResearchChainItems(
     const metrics = [
       `召回 ${node.retrieved_chunk_count ?? 0} 条`,
       `新增 ${node.new_chunk_count ?? 0} 条`,
+      ...(node.neighbor_chunk_count ? [`邻居 ${node.neighbor_chunk_count} 条`] : []),
       `最高分 ${(node.max_score ?? 0).toFixed(2)}`,
     ].join(' · ');
 

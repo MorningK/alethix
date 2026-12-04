@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     agent_embedding_cache_ttl_seconds: int = 86400
     agent_session_lock_ttl_seconds: int = 180
 
+    # ---------------- 相邻分片补召工具（LLM 自主调用） ----------------
+    # agent_neighbor_max_calls=0 可关闭该能力，用于灰度与回归对照。
+    agent_neighbor_span: int = 1
+    agent_neighbor_max_anchors: int = 2
+    agent_neighbor_max_calls: int = 2
+    agent_neighbor_max_chunks: int = 6
+    agent_neighbor_score_decay: float = 0.8
+
     # ---------------- SSE 流式问答（M4） ----------------
     sse_heartbeat_seconds: int = 15
     sse_event_ttl_seconds: int = 3600

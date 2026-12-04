@@ -9,6 +9,7 @@ import pytest
 from app.core.config import Settings
 from app.core.errors import ERR_LLM_UNAVAILABLE, ERR_VECTORDB_UNAVAILABLE, ApiError
 from app.services import qdrant_service, retrieval_service
+from app.services.retrieval_service import NeighborAnchor
 
 USER_ID = "9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34"
 DOC_ID = "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d"
@@ -31,6 +32,19 @@ def _point() -> SimpleNamespace:
             "page": 5,
             "section": "3.2 风险分析",
             "title": "AI 行业报告",
+        },
+    )
+
+
+def _neighbor_point(chunk_id: str, index: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=chunk_id,
+        score=0.0,
+        payload={
+            "user_id": USER_ID,
+            "doc_id": DOC_ID,
+            "content": "补充的风险等级说明。",
+            "chunk_index": index,
         },
     )
 
@@ -97,3 +111,52 @@ async def test_search_maps_qdrant_failure(monkeypatch):
         await retrieval_service.search(query="风险", user_id=USER_ID, settings=_settings())
     assert exc.value.code == ERR_VECTORDB_UNAVAILABLE
     assert exc.value.status == 503
+
+
+async def test_fetch_neighbor_chunks_filters_dedupes_and_decays(monkeypatch):
+    captured: dict = {}
+
+    def _scroll(settings, query_filter, *, limit):
+        captured["filter"] = query_filter
+        captured["limit"] = limit
+        return [
+            _point(),
+            _neighbor_point("neighbor-1", 2),
+            _neighbor_point("neighbor-2", 4),
+            _neighbor_point("neighbor-1", 2),
+        ]
+
+    monkeypatch.setattr(qdrant_service, "scroll_points", _scroll)
+    hits = await retrieval_service.fetch_neighbor_chunks(
+        user_id=USER_ID,
+        anchors=[
+            NeighborAnchor(CHUNK_ID, DOC_ID, 3, 0.9),
+            NeighborAnchor("duplicate-anchor", DOC_ID, 3, 0.7),
+        ],
+        document_ids=[DOC_ID],
+        span=1,
+        max_chunks=2,
+        score_decay=0.8,
+        settings=_settings(),
+    )
+
+    assert [hit.chunk_id for hit in hits] == ["neighbor-1", "neighbor-2"]
+    assert all(hit.source == "neighbor" for hit in hits)
+    assert hits[0].score == pytest.approx(0.72)
+    assert captured["filter"].must[0].key == "user_id"
+    assert captured["filter"].must[1].match.value == DOC_ID
+    assert len(captured["filter"].should) == 1
+    assert captured["limit"] == 4
+
+
+async def test_fetch_neighbor_chunks_fails_open(monkeypatch):
+    def _scroll(*args, **kwargs):
+        raise RuntimeError("qdrant down")
+
+    monkeypatch.setattr(qdrant_service, "scroll_points", _scroll)
+    hits = await retrieval_service.fetch_neighbor_chunks(
+        user_id=USER_ID,
+        anchors=[NeighborAnchor(CHUNK_ID, DOC_ID, 3, 0.8)],
+        settings=_settings(),
+    )
+    assert hits == []

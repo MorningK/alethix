@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
+from time import perf_counter
 from typing import Any, TypeVar
 
 from langchain_openai import ChatOpenAI
@@ -47,10 +48,42 @@ class StructuredResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     fallback_count: int = 0
+    duration_ms: int = 0
 
     @property
     def token_used(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
+class ToolInvocationResult:
+    """工具选择调用结果与成本统计。"""
+
+    payload: BaseModel | None = None
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    fallback_count: int = 0
+    duration_ms: int = 0
+
+    @property
+    def token_used(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
+class LLMCall:
+    """单次真实 LLM 调用的元数据，不包含 Prompt 或响应正文。"""
+
+    response: Any
+    prompt_tokens: int
+    completion_tokens: int
+    token_source: str
+    duration_ms: int
+    step: str
+    model_role: str
+    payload_type: str
+    tool_call_count: int = 0
 
 
 def build_llm(
@@ -168,6 +201,89 @@ def _usage(response: Any) -> tuple[int, int]:
     return 0, _estimate_tokens(_extract_text(getattr(response, "content", "")))
 
 
+def _log_llm_call(
+    *,
+    node: str,
+    step: str,
+    attempt: int,
+    status: str,
+    model_role: str,
+    duration_ms: int,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    token_source: str = "estimated",
+    payload_type: str = "",
+    tool_call_count: int = 0,
+    error_type: str = "",
+) -> None:
+    """输出单次 LLM 调用的结构化元数据日志，严禁携带正文。"""
+    fields: dict[str, Any] = {
+        "node": node,
+        "step": step,
+        "attempt": attempt,
+        "status": status,
+        "model_role": model_role,
+        "duration_ms": max(0, int(duration_ms)),
+        "prompt_tokens": int(prompt_tokens),
+        "completion_tokens": int(completion_tokens),
+        "token_used": int(prompt_tokens) + int(completion_tokens),
+        "token_source": token_source,
+        "payload_type": payload_type,
+        "tool_call_count": int(tool_call_count),
+    }
+    if error_type:
+        fields["error_type"] = error_type
+    log = logger.warning if status in {"error", "parse_failed"} else logger.info
+    log("LLM 调用", extra=safe_extra(**fields))
+
+
+async def _call_llm(
+    client: Any,
+    messages: Sequence[tuple[str, str]],
+    *,
+    node: str,
+    step: str,
+    attempt: int,
+    model_role: str,
+    payload_type: str,
+    tool_call_count: int = 0,
+) -> LLMCall:
+    """执行一次真实 ainvoke，失败时记录日志并原样抛出。"""
+    started = perf_counter()
+    try:
+        response = await client.ainvoke(list(messages))
+    except Exception as exc:  # noqa: BLE001
+        _log_llm_call(
+            node=node,
+            step=step,
+            attempt=attempt,
+            status="error",
+            model_role=model_role,
+            duration_ms=int((perf_counter() - started) * 1000),
+            payload_type=payload_type,
+            tool_call_count=tool_call_count,
+            error_type=type(exc).__name__,
+        )
+        raise
+
+    duration_ms = int((perf_counter() - started) * 1000)
+    prompt_tokens, completion_tokens = _usage(response)
+    token_source = "usage_metadata" if getattr(response, "usage_metadata", None) else "estimated"
+    if not prompt_tokens:
+        prompt_tokens = _estimate_tokens(_messages_text(messages))
+    return LLMCall(
+        response=response,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        token_source=token_source,
+        duration_ms=duration_ms,
+        step=step,
+        model_role=model_role,
+        payload_type=payload_type,
+        tool_call_count=tool_call_count,
+    )
+
+
 def _strip_json_fences(text: str) -> tuple[str, bool]:
     blocks = list(_FENCE_BLOCK.finditer(text or ""))
     if not blocks:
@@ -244,16 +360,10 @@ def _parse_json_payload(
     return None, len(candidates), has_fence
 
 
-def _snippet(text: str, limit: int = 240) -> str:
-    compact = " ".join(_extract_text(text).split())
-    return compact[:limit]
-
-
 def _log_parse_failure(
     *,
     node: str,
     attempt: int,
-    raw_text: str,
     candidate_count: int,
     has_fence: bool,
 ) -> None:
@@ -264,7 +374,6 @@ def _log_parse_failure(
             attempt=attempt,
             candidates=candidate_count,
             has_fence=has_fence,
-            snippet=_snippet(raw_text),
         ),
     )
 
@@ -288,18 +397,37 @@ async def _invoke_raw(
     *,
     node: str,
     attempt: int,
-) -> Any:
+    step: str,
+    model_role: str,
+    payload_type: str = "structured_json",
+) -> LLMCall:
     """原始 JSON 模式调用；端点拒绝该参数时同级别去掉参数重试一次。"""
     try:
-        return await builder(json_mode=True).ainvoke(list(messages))
+        return await _call_llm(
+            builder(json_mode=True),
+            messages,
+            node=node,
+            step=step,
+            attempt=attempt,
+            model_role=model_role,
+            payload_type=payload_type,
+        )
     except Exception as exc:  # noqa: BLE001
         if not _is_json_mode_unsupported(exc):
             raise
         logger.warning(
             "端点不支持 JSON 模式参数，去掉 response_format 重试",
-            extra=safe_extra(node=node, attempt=attempt, reason=type(exc).__name__),
+            extra=safe_extra(node=node, attempt=attempt, step=step, reason=type(exc).__name__),
         )
-        return await builder(json_mode=False).ainvoke(list(messages))
+        return await _call_llm(
+            builder(json_mode=False),
+            messages,
+            node=node,
+            step=f"{step}_no_json",
+            attempt=attempt,
+            model_role=model_role,
+            payload_type=payload_type,
+        )
 
 
 async def invoke_structured(
@@ -314,6 +442,7 @@ async def invoke_structured(
     s = settings or get_settings()
     prompt_tokens = 0
     completion_tokens = 0
+    total_duration_ms = 0
 
     def _primary_builder(*, json_mode: bool):
         return build_llm(s, temperature=temperature, json_mode=json_mode)
@@ -321,34 +450,61 @@ async def invoke_structured(
     def _fallback_builder(*, json_mode: bool):
         return build_fallback_llm(s, temperature=temperature, json_mode=json_mode)
 
-    attempts: list[tuple[Callable[..., Any], Sequence[tuple[str, str]], int]] = [
-        (_primary_builder, messages, 0),
-        (_primary_builder, _append_hint(messages), 1),
-        (_fallback_builder, messages, 2),
+    attempts: list[tuple[Callable[..., Any], Sequence[tuple[str, str]], int, str, str]] = [
+        (_primary_builder, messages, 0, "primary_json_mode", "primary"),
+        (_primary_builder, _append_hint(messages), 1, "primary_retry", "primary"),
+        (_fallback_builder, messages, 2, "fallback_model", "fallback"),
     ]
 
-    for builder, current_messages, attempt in attempts:
+    for builder, current_messages, attempt, step, model_role in attempts:
         try:
-            response = await _invoke_raw(builder, current_messages, node=node, attempt=attempt)
+            call = await _invoke_raw(
+                builder,
+                current_messages,
+                node=node,
+                attempt=attempt,
+                step=step,
+                model_role=model_role,
+                payload_type=schema.__name__,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "结构化输出调用失败",
-                extra=safe_extra(node=node, attempt=attempt, reason=type(exc).__name__),
+                extra=safe_extra(
+                    node=node,
+                    attempt=attempt,
+                    step=step,
+                    model_role=model_role,
+                    reason=type(exc).__name__,
+                ),
             )
             continue
 
-        p_tokens, c_tokens = _usage(response)
-        if not p_tokens:
-            p_tokens = _estimate_tokens(_messages_text(current_messages))
-        prompt_tokens += p_tokens
-        completion_tokens += c_tokens
+        response = call.response
+        prompt_tokens += call.prompt_tokens
+        completion_tokens += call.completion_tokens
+        total_duration_ms += call.duration_ms
+        call_log = {
+            "node": node,
+            "step": call.step,
+            "attempt": attempt,
+            "model_role": call.model_role,
+            "duration_ms": call.duration_ms,
+            "prompt_tokens": call.prompt_tokens,
+            "completion_tokens": call.completion_tokens,
+            "token_source": call.token_source,
+            "payload_type": schema.__name__,
+            "tool_call_count": call.tool_call_count,
+        }
 
         if isinstance(response, schema):
+            _log_llm_call(status="success", **call_log)
             return StructuredResult(
                 payload=response,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 fallback_count=attempt,
+                duration_ms=total_duration_ms,
             )
 
         raw_text = getattr(response, "content", response)
@@ -356,17 +512,19 @@ async def invoke_structured(
             raw_text, schema, node=node, attempt=attempt
         )
         if payload is not None:
+            _log_llm_call(status="success", **call_log)
             return StructuredResult(
                 payload=payload,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 fallback_count=attempt,
+                duration_ms=total_duration_ms,
             )
 
+        _log_llm_call(status="parse_failed", **call_log)
         _log_parse_failure(
             node=node,
             attempt=attempt,
-            raw_text=raw_text,
             candidate_count=candidate_count,
             has_fence=has_fence,
         )
@@ -377,13 +535,215 @@ async def invoke_structured(
         prompt_tokens=prompt_tokens or _estimate_tokens(_messages_text(messages)),
         completion_tokens=completion_tokens,
         fallback_count=3,
+        duration_ms=total_duration_ms,
+    )
+
+
+def _is_tools_unsupported(exc: Exception) -> bool:
+    """判断错误是否因为端点不支持工具调用或 bind_tools。"""
+    if isinstance(exc, (AttributeError, NotImplementedError)):
+        return True
+    response = getattr(exc, "response", None)
+    status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    text = str(exc).lower()
+    if status == 400:
+        return any(
+            marker in text
+            for marker in (
+                "tool",
+                "function_call",
+                "unsupported parameter",
+                "not support",
+            )
+        )
+    return "does not support bind_tools" in text
+
+
+async def _invoke_tools_or_json(
+    builder,
+    tools,
+    messages,
+    *,
+    node: str,
+    attempt: int,
+    step: str,
+    model_role: str,
+    fallback_schema_name: str,
+) -> LLMCall:
+    """优先尝试原生工具调用；端点不支持时退回原始 JSON 模式。"""
+    try:
+        return await _call_llm(
+            builder(json_mode=False).bind_tools(list(tools)),
+            messages,
+            node=node,
+            step=step,
+            attempt=attempt,
+            model_role=model_role,
+            payload_type="tool_calls",
+            tool_call_count=len(tools),
+        )
+    except Exception as exc:  # noqa: BLE001
+        if not _is_tools_unsupported(exc):
+            raise
+        logger.warning(
+            "端点不支持原生工具调用，改用结构化 JSON 降级",
+            extra=safe_extra(node=node, attempt=attempt, step=step, reason=type(exc).__name__),
+        )
+        return await _invoke_raw(
+            builder,
+            messages,
+            node=node,
+            attempt=attempt,
+            step=f"{step}_json",
+            model_role=model_role,
+            payload_type=fallback_schema_name,
+        )
+
+
+def _extract_tool_calls(response: Any, tools: Sequence[Any]) -> list[dict[str, Any]]:
+    """只保留已注册工具的调用，并归一为可序列化字典。"""
+    allowed = {
+        getattr(tool, "name", None) for tool in tools if getattr(tool, "name", None) is not None
+    }
+    calls: list[dict[str, Any]] = []
+    for item in getattr(response, "tool_calls", None) or []:
+        if isinstance(item, dict):
+            name = item.get("name")
+            args = item.get("args") or {}
+            call_id = item.get("id") or ""
+        else:
+            name = getattr(item, "name", None)
+            args = getattr(item, "args", {}) or {}
+            call_id = getattr(item, "id", "") or ""
+        if name not in allowed:
+            logger.warning("忽略未注册的工具调用", extra=safe_extra(tool=str(name)))
+            continue
+        calls.append(
+            {
+                "name": str(name),
+                "args": dict(args) if isinstance(args, dict) else {},
+                "id": str(call_id),
+            }
+        )
+    return calls
+
+
+async def invoke_with_tools(
+    tools: Sequence[Any],
+    *,
+    fallback_schema: type[T],
+    messages: Sequence[tuple[str, str]],
+    settings: Settings | None = None,
+    node: str = "unknown",
+    temperature: float | None = None,
+) -> ToolInvocationResult:
+    """工具选择调用：原生 tool_calls 优先，失败时降级为结构化 JSON 意图。"""
+    s = settings or get_settings()
+    prompt_tokens = 0
+    completion_tokens = 0
+    total_duration_ms = 0
+
+    def _primary_builder(*, json_mode: bool):
+        return build_llm(s, temperature=temperature, json_mode=json_mode)
+
+    def _fallback_builder(*, json_mode: bool):
+        return build_fallback_llm(s, temperature=temperature, json_mode=json_mode)
+
+    attempts: list[tuple[Callable[..., Any], Sequence[tuple[str, str]], int, str, str]] = [
+        (_primary_builder, messages, 0, "native_tools", "primary"),
+        (_primary_builder, _append_hint(messages), 1, "native_tools_retry", "primary"),
+        (_fallback_builder, messages, 2, "tools_fallback_model", "fallback"),
+    ]
+
+    for builder, current_messages, attempt, step, model_role in attempts:
+        try:
+            call = await _invoke_tools_or_json(
+                builder,
+                tools,
+                current_messages,
+                node=node,
+                attempt=attempt,
+                step=step,
+                model_role=model_role,
+                fallback_schema_name=fallback_schema.__name__,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "工具选择调用失败",
+                extra=safe_extra(
+                    node=node,
+                    attempt=attempt,
+                    step=step,
+                    model_role=model_role,
+                    reason=type(exc).__name__,
+                ),
+            )
+            continue
+
+        response = call.response
+        prompt_tokens += call.prompt_tokens
+        completion_tokens += call.completion_tokens
+        total_duration_ms += call.duration_ms
+        call_log = {
+            "node": node,
+            "step": call.step,
+            "attempt": attempt,
+            "model_role": call.model_role,
+            "duration_ms": call.duration_ms,
+            "prompt_tokens": call.prompt_tokens,
+            "completion_tokens": call.completion_tokens,
+            "token_source": call.token_source,
+            "payload_type": call.payload_type,
+            "tool_call_count": call.tool_call_count,
+        }
+
+        tool_calls = _extract_tool_calls(response, tools)
+        if tool_calls:
+            _log_llm_call(status="success", **{**call_log, "tool_call_count": len(tool_calls)})
+            return ToolInvocationResult(
+                tool_calls=tool_calls,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                fallback_count=attempt,
+                duration_ms=total_duration_ms,
+            )
+
+        raw_text = getattr(response, "content", response)
+        payload, _, _ = _parse_json_payload(raw_text, fallback_schema, node=node, attempt=attempt)
+        if payload is not None:
+            _log_llm_call(
+                status="success",
+                **{
+                    **call_log,
+                    "payload_type": fallback_schema.__name__,
+                    "tool_call_count": len(payload.tool_calls),
+                },
+            )
+            return ToolInvocationResult(
+                payload=payload,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                fallback_count=attempt,
+                duration_ms=total_duration_ms,
+            )
+
+        _log_llm_call(status="parse_failed", **call_log)
+
+    logger.warning("工具选择所有降级路径均未成功", extra=safe_extra(node=node))
+    return ToolInvocationResult(
+        prompt_tokens=prompt_tokens or _estimate_tokens(_messages_text(messages)),
+        completion_tokens=completion_tokens,
+        fallback_count=3,
+        duration_ms=total_duration_ms,
     )
 
 
 __all__ = [
     "StructuredResult",
+    "ToolInvocationResult",
     "build_fallback_llm",
     "build_llm",
     "get_llm",
     "invoke_structured",
+    "invoke_with_tools",
 ]

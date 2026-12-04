@@ -40,7 +40,13 @@ async def test_stream_research_maps_nodes_to_sse_events(monkeypatch):
     )
     chunks = [
         {"plan_queries": {"iteration": 1, "queries": ["风险"], "searched_queries": ["风险"]}},
-        {"analyze_evidence": {"findings": ["发现"], "used_chunk_ids": ["chunk-1"]}},
+        {
+            "analyze_evidence": {
+                "findings": ["发现"],
+                "used_chunk_ids": ["chunk-1"],
+                "neighbor_chunk_count": 2,
+            }
+        },
         {
             "decide_next_step": {
                 "stop_reason": "sufficient",
@@ -78,6 +84,7 @@ async def test_stream_research_maps_nodes_to_sse_events(monkeypatch):
     assert [event for event, _ in events] == ["iteration", "retrieved", "reasoning"]
     assert events[0][1]["queries"] == ["风险"]
     assert events[1][1]["iteration"] == 1
+    assert events[1][1]["neighbor_chunk_count"] == 2
     assert events[2][1]["decision"] == "answer"
     assert events[2][1]["reason"] == "证据充分"
     assert result.answer == "答案"

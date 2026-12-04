@@ -53,6 +53,7 @@ def _research(**overrides) -> ResearchResult:
                 reason="证据充分",
                 max_score=0.8,
                 missing_information=None,
+                neighbor_chunk_count=2,
             )
         ],
         citations=[
@@ -124,6 +125,7 @@ async def test_run_single_ask_returns_multi_round_result(patched):
     assert response.answer == "多轮调研答案 [chunk-1]"
     assert response.token_used == 12
     assert response.citations[0].chunk_id == "chunk-1"
+    assert response.iterations[0].neighbor_chunk_count == 2
     assert calls["max_iterations"] == 3
 
 

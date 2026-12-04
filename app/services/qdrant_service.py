@@ -143,6 +143,43 @@ def build_neighbor_filter(user_id: str, doc_id: str, chunk_index: int, span: int
     )
 
 
+def build_neighbor_scroll_filter(
+    user_id: str,
+    anchors: Sequence[tuple[str, int]],
+    *,
+    document_ids: Sequence[str] | None = None,
+    span: int = 1,
+) -> Filter | None:
+    """构造批量相邻分片滚动读取过滤条件。
+
+    user_id 无条件附加；document_ids 非空时同时限定文档范围。
+    每个 anchor 以 (doc_id, chunk_index) 表示一个文档内的位置。
+    """
+    if not anchors:
+        return None
+
+    must: list[FieldCondition] = [FieldCondition(key="user_id", match=MatchValue(value=user_id))]
+    if document_ids:
+        if len(document_ids) == 1:
+            must.append(FieldCondition(key="doc_id", match=MatchValue(value=document_ids[0])))
+        else:
+            must.append(FieldCondition(key="doc_id", match=MatchAny(any=list(document_ids))))
+
+    should = [
+        Filter(
+            must=[
+                FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                FieldCondition(
+                    key="chunk_index",
+                    range=Range(gte=chunk_index - span, lte=chunk_index + span),
+                ),
+            ]
+        )
+        for doc_id, chunk_index in anchors
+    ]
+    return Filter(must=must, should=should)
+
+
 def collection_info(settings: Settings) -> dict[str, Any]:
     """Collection 状态快照。"""
     if _client is None:
@@ -220,6 +257,24 @@ def count_by_document_id(settings: Settings, user_id: str, document_id: str) -> 
         exact=True,
     )
     return int(result.count)
+
+
+def scroll_points(
+    settings: Settings,
+    query_filter: Filter | None,
+    *,
+    limit: int = 10,
+) -> list[Any]:
+    """按 payload 过滤滚动读取 Point，不发起向量相似度计算。"""
+    client = get_qdrant()
+    points, _ = client.scroll(
+        collection_name=settings.qdrant_collection,
+        scroll_filter=query_filter,
+        limit=limit,
+        with_payload=True,
+        with_vectors=False,
+    )
+    return list(points)
 
 
 def query_points(

@@ -18,6 +18,7 @@ export interface IterationRecord {
   queries: string[];
   retrieved_chunk_count: number;
   new_chunk_count: number;
+  neighbor_chunk_count?: number;
   findings: string[];
   conflicts: string[];
   decision: 'continue' | 'answer';

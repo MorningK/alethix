@@ -517,7 +517,7 @@ PointStruct(
 | --- | --- | --- | --- |
 | `user_id` | keyword | **是** | 多租户隔离过滤（AG-1.2，强制） |
 | `doc_id` | keyword | **是** | 文档范围过滤（AG-1.1，强制） |
-| `chunk_index` | integer | **是** | 相邻切片召回、结果排序（AG-1.8） |
+| `chunk_index` | integer | **是** | 相邻切片批量 scroll 补召、结果排序（AG-1.8） |
 | `filename` | keyword | 否 | 引用展示 |
 | `title` | text | 否 | 预留：未来全文检索 |
 | `chunk_id` | keyword | 否 | 与 Point ID 冗余，便于结果解析 |

@@ -13,6 +13,7 @@ from app.agents.state import AgentState
 from app.core.config import get_settings
 
 Route = Literal["plan_queries", "final_answer"]
+NeighborRoute = Literal["expand_neighbors", "analyze_evidence"]
 
 
 def resolve_stop_reason(
@@ -55,6 +56,11 @@ def resolve_stop_reason(
         return "budget_exceeded"
 
     return None
+
+
+def route_after_select_neighbor(state: AgentState) -> NeighborRoute:
+    """LLM 选择工具且预算内时执行补召，否则直接进入证据分析。"""
+    return "expand_neighbors" if state.get("neighbor_tool_calls") else "analyze_evidence"
 
 
 def route_after_decide(state: AgentState) -> Route:

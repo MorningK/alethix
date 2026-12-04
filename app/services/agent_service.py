@@ -74,6 +74,11 @@ def _initial_state(
         "next_queries": [],
         "is_sufficient": False,
         "no_new_evidence_rounds": 0,
+        "neighbor_tool_calls": [],
+        "neighbor_call_count": 0,
+        "neighbor_total_chunk_count": 0,
+        "neighbor_chunk_count": 0,
+        "neighbor_expanded_chunk_ids": [],
         "token_used": 0,
         "started_at": monotonic(),
         "iterations": [],
@@ -230,7 +235,14 @@ async def run_research(
     )
 
 
-_ACCUMULATED_KEYS = ("searched_queries", "findings", "used_chunk_ids", "conflicts", "iterations")
+_ACCUMULATED_KEYS = (
+    "searched_queries",
+    "findings",
+    "used_chunk_ids",
+    "conflicts",
+    "neighbor_expanded_chunk_ids",
+    "iterations",
+)
 
 
 def _merge_delta(state: dict[str, Any], delta: dict[str, Any]) -> None:
@@ -279,6 +291,7 @@ async def _emit_node_event(
                 "retrieved_chunk_count": len(state.get("retrieved_chunks") or []),
                 "new_chunk_count": int(metrics.get("last_new_chunk_count", 0)),
                 "max_score": float(state.get("max_score") or 0.0),
+                "neighbor_chunk_count": int(state.get("neighbor_chunk_count", 0)),
             },
         )
     elif node_name == "decide_next_step":

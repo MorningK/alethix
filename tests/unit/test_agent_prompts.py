@@ -7,6 +7,7 @@ from app.agents.prompts import (
     render_decide_next_step,
     render_final_answer,
     render_plan_queries,
+    render_select_neighbor_chunks,
 )
 
 
@@ -66,3 +67,13 @@ def test_prompts_include_full_json_schema_without_markdown_fence():
         assert "不要输出 Markdown 代码块" in prompt
         assert "不要输出 null" in prompt
         assert "```" not in prompt
+
+
+def test_select_neighbor_prompt_exposes_only_candidate_chunks():
+    candidates = "- chunk_id=chunk-1 | doc_id=doc-1 | chunk_index=3 | score=0.80"
+    prompt = render_select_neighbor_chunks("风险？", candidates, max_anchors=2, max_span=2)
+    assert "上下文明显不完整" in prompt
+    assert candidates in prompt
+    assert "最多选择 2 个 chunk_id" in prompt
+    assert "最大 2" in prompt
+    assert '"$schema"' in prompt

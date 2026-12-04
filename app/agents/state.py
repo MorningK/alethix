@@ -7,7 +7,7 @@ reducer 语义见 §1.3 字段读写矩阵。
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -42,6 +42,8 @@ class RetrievedChunk(BaseModel):
     filename: str
     page: int | None = None
     section: str | None = None
+    chunk_index: int | None = None
+    source: Literal["vector", "neighbor"] = "vector"
 
 
 class Citation(BaseModel):
@@ -69,6 +71,7 @@ class IterationRecord(BaseModel):
     max_score: float | None = None
     missing_information: str | None = None
     retrieval_duration_ms: int = 0
+    neighbor_chunk_count: int = 0
 
 
 class AgentState(TypedDict):
@@ -97,6 +100,13 @@ class AgentState(TypedDict):
     next_queries: list[str]
     is_sufficient: bool
     no_new_evidence_rounds: int
+
+    # ===== 相邻分片补召工具 =====
+    neighbor_tool_calls: list[dict[str, Any]]
+    neighbor_call_count: int
+    neighbor_total_chunk_count: int
+    neighbor_chunk_count: int
+    neighbor_expanded_chunk_ids: Annotated[list[str], operator.add]
 
     # ===== 预算与观测 =====
     token_used: int

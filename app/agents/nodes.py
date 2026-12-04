@@ -1,4 +1,4 @@
-"""LangGraph 五节点实现。
+"""LangGraph 七节点实现。
 
 节点只负责产出状态增量，终止判断集中在 routing.resolve_stop_reason。
 LLM、检索与引用构造通过 AgentDeps 注入，便于单元测试替换。
@@ -19,6 +19,8 @@ from app.agents.routing import resolve_stop_reason
 from app.agents.schemas import (
     AnalyzeEvidenceOutput,
     FinalAnswerOutput,
+    NeighborToolCall,
+    NeighborToolSelection,
     PlanQueriesOutput,
     SufficiencyDecision,
 )
@@ -33,6 +35,7 @@ from app.agents.state import (
     RetrievedChunk as StateRetrievedChunk,
 )
 from app.core.logging import get_logger, safe_extra
+from app.services.retrieval_service import NeighborAnchor
 from app.services.retrieval_service import RetrievedChunk as ServiceRetrievedChunk
 
 logger = get_logger(__name__)
@@ -90,18 +93,35 @@ def _account(
     result: Any,
     state: AgentState,
     config: RunnableConfig,
+    *,
+    step: str = "unknown",
 ) -> int:
-    """累加 token 与降级次数，返回新的 token_used。"""
+    """累加 token、耗时与降级次数，返回新的 token_used。"""
     metrics = runtime.get_metrics(config)
-    metrics["fallback_count"] = int(metrics.get("fallback_count", 0)) + int(
-        getattr(result, "fallback_count", 0)
-    )
+    fallback_count = int(getattr(result, "fallback_count", 0))
+    prompt_tokens = int(getattr(result, "prompt_tokens", 0))
+    completion_tokens = int(getattr(result, "completion_tokens", 0))
+    duration_ms = int(getattr(result, "duration_ms", 0))
+
+    metrics["fallback_count"] = int(metrics.get("fallback_count", 0)) + fallback_count
     metrics["llm_call_count"] = int(metrics.get("llm_call_count", 0)) + 1
-    metrics["prompt_tokens"] = int(metrics.get("prompt_tokens", 0)) + int(
-        getattr(result, "prompt_tokens", 0)
-    )
-    metrics["completion_tokens"] = int(metrics.get("completion_tokens", 0)) + int(
-        getattr(result, "completion_tokens", 0)
+    metrics["prompt_tokens"] = int(metrics.get("prompt_tokens", 0)) + prompt_tokens
+    metrics["completion_tokens"] = int(metrics.get("completion_tokens", 0)) + completion_tokens
+    metrics["llm_duration_ms"] = int(metrics.get("llm_duration_ms", 0)) + duration_ms
+
+    logger.info(
+        "LLM 节点汇总",
+        extra=safe_extra(
+            node=step,
+            step=step,
+            duration_ms=duration_ms,
+            total_duration_ms=metrics["llm_duration_ms"],
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            token_used=prompt_tokens + completion_tokens,
+            fallback_count=fallback_count,
+            llm_call_count=metrics["llm_call_count"],
+        ),
     )
     return int(state.get("token_used", 0)) + int(getattr(result, "token_used", 0))
 
@@ -158,7 +178,7 @@ async def plan_queries(state: AgentState, config: RunnableConfig) -> dict:
         node="plan_queries",
         temperature=0,
     )
-    token_used = _account(result, state, config)
+    token_used = _account(result, state, config, step="plan_queries")
     payload = result.payload
 
     candidates = list(payload.queries) if payload is not None else [state["question"]]
@@ -238,6 +258,8 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
             filename=hit.title or "未知文档",
             page=hit.page,
             section=hit.section,
+            chunk_index=hit.chunk_index,
+            source=hit.source,
         )
         for hit in ranked[: settings.agent_max_evidence_per_round]
     ]
@@ -245,7 +267,211 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
     return {
         "retrieved_chunks": chunks,
         "max_score": max_score,
+        "neighbor_tool_calls": [],
+        "neighbor_chunk_count": 0,
         "stop_reason": "low_relevance" if max_score < settings.agent_score_threshold else None,
+        "status": "retrieving",
+    }
+
+
+def _format_neighbor_candidates(chunks: list[StateRetrievedChunk], limit: int) -> str:
+    """给工具选择节点提供精简候选，避免把整篇原文塞进 Prompt。"""
+    lines: list[str] = []
+    for chunk in chunks[:limit]:
+        if chunk.chunk_index is None:
+            continue
+        snippet = " ".join(chunk.content.strip().split())[:160]
+        lines.append(
+            f"- chunk_id={chunk.chunk_id} | doc_id={chunk.doc_id} | "
+            f"chunk_index={chunk.chunk_index} | score={chunk.score:.3f}\n"
+            f"  摘录：{snippet}"
+        )
+    return "\n".join(lines) or "无可用候选分片"
+
+
+async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> dict:
+    """NODE-3：由 LLM 自主决定是否补召相邻分片。"""
+    deps = runtime.get_agent_deps(config)
+    settings = deps.settings
+    max_calls = int(settings.agent_neighbor_max_calls)
+    if (
+        state.get("stop_reason")
+        or max_calls <= 0
+        or int(state.get("neighbor_call_count", 0)) >= max_calls
+    ):
+        return {"neighbor_tool_calls": [], "status": "retrieving"}
+
+    expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
+    candidates = [
+        chunk
+        for chunk in (state.get("retrieved_chunks") or [])
+        if chunk.chunk_index is not None and chunk.chunk_id not in expanded
+    ]
+    if not candidates:
+        return {"neighbor_tool_calls": [], "status": "retrieving"}
+
+    max_anchors = max(1, int(settings.agent_neighbor_max_anchors))
+    candidate_limit = max_anchors * 3
+    result = await deps.call_with_tools(
+        fallback_schema=NeighborToolSelection,
+        messages=[
+            (
+                "user",
+                prompts.render_select_neighbor_chunks(
+                    question=state["question"],
+                    candidates=_format_neighbor_candidates(candidates, candidate_limit),
+                    max_anchors=max_anchors,
+                    max_span=max(1, int(settings.agent_neighbor_span)),
+                ),
+            )
+        ],
+        settings=settings,
+        node="select_neighbor_chunks",
+        temperature=0,
+    )
+    token_used = _account(result, state, config, step="select_neighbor_chunks")
+
+    raw_calls: list[NeighborToolCall] = []
+    if result.tool_calls:
+        for item in result.tool_calls:
+            try:
+                args = dict(item.get("args") or {})
+                if "span" in args:
+                    try:
+                        args["span"] = max(1, min(int(args["span"]), 2))
+                    except (TypeError, ValueError):
+                        args["span"] = 1
+                if isinstance(args.get("chunk_ids"), list):
+                    args["chunk_ids"] = args["chunk_ids"][:max_anchors]
+                raw_calls.append(NeighborToolCall.model_validate(args))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "邻居工具参数校验失败",
+                    extra=safe_extra(reason=type(exc).__name__),
+                )
+    elif isinstance(result.payload, NeighborToolSelection):
+        raw_calls = list(result.payload.tool_calls)
+
+    allowed_ids = {chunk.chunk_id for chunk in candidates[:candidate_limit]}
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    max_span = max(1, int(settings.agent_neighbor_span))
+    for call in raw_calls:
+        chunk_ids = [
+            chunk_id
+            for chunk_id in _dedupe(list(call.chunk_ids))
+            if chunk_id in allowed_ids and chunk_id not in seen
+        ][:max_anchors]
+        if not chunk_ids:
+            continue
+        seen.update(chunk_ids)
+        selected.append(
+            {
+                "chunk_ids": chunk_ids,
+                "span": min(max(1, int(call.span or 1)), max_span),
+                "reason": str(call.reason or ""),
+            }
+        )
+        break
+
+    return {
+        "neighbor_tool_calls": selected,
+        "token_used": token_used,
+        "status": "retrieving",
+    }
+
+
+async def expand_neighbors(state: AgentState, config: RunnableConfig) -> dict:
+    """NODE-4：执行 LLM 选择的邻居补召并合并进本轮证据。"""
+    deps = runtime.get_agent_deps(config)
+    settings = deps.settings
+    calls = list(state.get("neighbor_tool_calls") or [])
+    remaining = int(settings.agent_neighbor_max_chunks) - int(
+        state.get("neighbor_total_chunk_count", 0)
+    )
+    if not calls or remaining <= 0:
+        return {"neighbor_tool_calls": [], "status": "retrieving"}
+
+    expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
+    by_id = {chunk.chunk_id: chunk for chunk in (state.get("retrieved_chunks") or [])}
+    anchors: list[NeighborAnchor] = []
+    span = 1
+    for call in calls:
+        span = max(1, int(call.get("span") or 1))
+        for chunk_id in list(call.get("chunk_ids") or []):
+            if chunk_id in expanded or chunk_id in {item.chunk_id for item in anchors}:
+                continue
+            chunk = by_id.get(str(chunk_id))
+            if chunk is None or chunk.chunk_index is None:
+                continue
+            anchors.append(
+                NeighborAnchor(
+                    chunk_id=chunk.chunk_id,
+                    document_id=chunk.doc_id,
+                    chunk_index=chunk.chunk_index,
+                    score=chunk.score,
+                )
+            )
+    anchors = anchors[: max(1, int(settings.agent_neighbor_max_anchors))]
+    if not anchors:
+        return {"neighbor_tool_calls": [], "status": "retrieving"}
+
+    try:
+        hits = await deps.fetch_neighbors(
+            user_id=state["user_id"],
+            anchors=anchors,
+            document_ids=list(state.get("document_ids") or []),
+            span=span,
+            max_chunks=remaining,
+            score_decay=settings.agent_neighbor_score_decay,
+            settings=settings,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("邻居工具执行失败", extra=safe_extra(reason=type(exc).__name__))
+        hits = []
+
+    current = list(state.get("retrieved_chunks") or [])
+    existing_ids = {chunk.chunk_id for chunk in current}
+    added_state: list[StateRetrievedChunk] = []
+    added_hits: list[ServiceRetrievedChunk] = []
+    for hit in hits:
+        if hit.chunk_id in existing_ids:
+            continue
+        existing_ids.add(hit.chunk_id)
+        added_hits.append(hit)
+        added_state.append(
+            StateRetrievedChunk(
+                doc_id=hit.document_id,
+                chunk_id=hit.chunk_id,
+                content=hit.content,
+                score=hit.score,
+                filename=hit.title or "未知文档",
+                page=hit.page,
+                section=hit.section,
+                chunk_index=hit.chunk_index,
+                source=hit.source,
+            )
+        )
+
+    merged = sorted(
+        [*current, *added_state],
+        key=lambda chunk: chunk.score,
+        reverse=True,
+    )[: int(settings.agent_max_evidence_per_round)]
+    retained_ids = {chunk.chunk_id for chunk in merged}
+    retained_hits = [hit for hit in added_hits if hit.chunk_id in retained_ids]
+    for hit in retained_hits:
+        metrics = runtime.get_metrics(config)
+        metrics.setdefault("hits_by_id", {})[hit.chunk_id] = asdict(hit)
+
+    return {
+        "retrieved_chunks": merged,
+        "neighbor_tool_calls": [],
+        "neighbor_expanded_chunk_ids": [anchor.chunk_id for anchor in anchors],
+        "neighbor_call_count": int(state.get("neighbor_call_count", 0)) + 1,
+        "neighbor_total_chunk_count": int(state.get("neighbor_total_chunk_count", 0))
+        + len(retained_hits),
+        "neighbor_chunk_count": len(retained_hits),
         "status": "retrieving",
     }
 
@@ -276,7 +502,7 @@ async def analyze_evidence(state: AgentState, config: RunnableConfig) -> dict:
         node="analyze_evidence",
         temperature=0.2,
     )
-    token_used = _account(result, state, config)
+    token_used = _account(result, state, config, step="analyze_evidence")
     payload = result.payload
 
     current_ids = {chunk.chunk_id for chunk in state.get("retrieved_chunks") or []}
@@ -352,7 +578,7 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
             node="decide_next_step",
             temperature=0,
         )
-        token_used = _account(result, state, config)
+        token_used = _account(result, state, config, step="decide_next_step")
         payload = result.payload
         if payload is not None:
             is_sufficient = bool(payload.is_sufficient)
@@ -376,6 +602,7 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
         max_score=float(state.get("max_score", 0.0)),
         missing_information=missing_information or None,
         retrieval_duration_ms=int(metrics.get("last_retrieval_duration_ms", 0) or 0),
+        neighbor_chunk_count=int(state.get("neighbor_chunk_count", 0)),
     )
 
     return {
@@ -463,7 +690,7 @@ async def final_answer(state: AgentState, config: RunnableConfig) -> dict:
         node="final_answer",
         temperature=0.2,
     )
-    token_used = _account(result, state, config)
+    token_used = _account(result, state, config, step="final_answer")
     payload = result.payload
 
     declared = _dedupe([item.chunk_id for item in payload.citations]) if payload else []
@@ -517,7 +744,9 @@ async def final_answer(state: AgentState, config: RunnableConfig) -> dict:
 __all__ = [
     "analyze_evidence",
     "decide_next_step",
+    "expand_neighbors",
     "final_answer",
     "plan_queries",
     "retrieve_documents",
+    "select_neighbor_chunks",
 ]

@@ -5,7 +5,11 @@ from __future__ import annotations
 from time import monotonic
 from types import SimpleNamespace
 
-from app.agents.routing import resolve_stop_reason, route_after_decide
+from app.agents.routing import (
+    resolve_stop_reason,
+    route_after_decide,
+    route_after_select_neighbor,
+)
 
 
 def _state(**overrides):
@@ -66,6 +70,16 @@ def test_route_uses_recorded_stop_reason_only():
 def test_route_does_not_recompute_budget():
     state = _state(token_used=999999, token_budget=1)
     assert route_after_decide(state) == "plan_queries"
+
+
+def test_route_after_select_neighbor_branches_on_tool_calls():
+    assert route_after_select_neighbor(_state(neighbor_tool_calls=[])) == "analyze_evidence"
+    assert (
+        route_after_select_neighbor(
+            _state(neighbor_tool_calls=[{"chunk_ids": ["chunk-1"], "span": 1}])
+        )
+        == "expand_neighbors"
+    )
 
 
 def test_settings_fallback(monkeypatch):
