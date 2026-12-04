@@ -878,3 +878,65 @@ async def test_retrieve_documents_early_return_resets_neighbor_count():
     )
     assert result["neighbor_chunk_count"] == 0
     assert result["neighbor_tool_calls"] == []
+
+
+async def test_select_neighbor_chunks_increments_empty_count_on_no_selection():
+    async def _select(**kwargs):
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[],
+            token_used=0,
+            fallback_count=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ]
+    )
+
+    result = await nodes.select_neighbor_chunks(state, _config(FakeLLM(), call_with_tools=_select))
+
+    assert result["neighbor_tool_calls"] == []
+    assert result["neighbor_empty_expansion_count"] == 1
+
+
+async def test_analyze_evidence_resets_counter_for_productive_round():
+    config = _config(
+        FakeLLM(
+            _result(
+                AnalyzeEvidenceOutput(
+                    findings=["新发现"],
+                    used_chunk_ids=["chunk-1"],
+                    conflicts=[],
+                    reasoning="",
+                )
+            )
+        )
+    )
+    config["configurable"]["metrics"]["round_start_no_new_evidence_rounds"] = 1
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ]
+    )
+
+    result = await nodes.analyze_evidence(state, config)
+
+    assert result["no_new_evidence_rounds"] == 0

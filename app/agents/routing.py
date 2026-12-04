@@ -14,6 +14,7 @@ from app.core.config import get_settings
 
 Route = Literal["plan_queries", "select_neighbor_chunks", "final_answer"]
 NeighborRoute = Literal["expand_neighbors", "analyze_evidence"]
+MAX_EMPTY_NEIGHBOR_EXPANSIONS = 2
 
 
 def resolve_stop_reason(
@@ -74,6 +75,8 @@ def can_expand_neighbors(state: AgentState, settings=None) -> bool:
         and getattr(chunk, "chunk_id", None) not in expanded
     ]
     if not candidates:
+        return False
+    if int(state.get("neighbor_empty_expansion_count", 0)) >= MAX_EMPTY_NEIGHBOR_EXPANSIONS:
         return False
     remaining = int(s.agent_neighbor_max_chunks) - int(state.get("neighbor_total_chunk_count", 0))
     return remaining > 0

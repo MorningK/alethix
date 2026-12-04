@@ -115,6 +115,12 @@ def test_can_expand_neighbors_checks_candidates_and_budget():
         )
         is False
     )
+    assert (
+        can_expand_neighbors(
+            _state(retrieved_chunks=[chunk], neighbor_empty_expansion_count=2), settings
+        )
+        is False
+    )
 
 
 def test_route_after_decide_trusts_decision_signal_only():

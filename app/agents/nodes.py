@@ -15,7 +15,11 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 
 from app.agents import prompts, runtime
-from app.agents.routing import can_expand_neighbors, resolve_stop_reason
+from app.agents.routing import (
+    MAX_EMPTY_NEIGHBOR_EXPANSIONS,
+    can_expand_neighbors,
+    resolve_stop_reason,
+)
 from app.agents.schemas import (
     AnalyzeEvidenceOutput,
     FinalAnswerOutput,
@@ -341,7 +345,10 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
     remaining_chunks = int(settings.agent_neighbor_max_chunks) - int(
         state.get("neighbor_total_chunk_count", 0)
     )
-    if remaining_chunks <= 0 or int(state.get("neighbor_empty_expansion_count", 0)) >= 2:
+    if (
+        remaining_chunks <= 0
+        or int(state.get("neighbor_empty_expansion_count", 0)) >= MAX_EMPTY_NEIGHBOR_EXPANSIONS
+    ):
         return {
             "neighbor_tool_calls": [],
             "neighbor_expand_requested": False,
@@ -425,9 +432,13 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
         )
         break
 
+    empty_count = int(state.get("neighbor_empty_expansion_count", 0))
+    if not selected:
+        empty_count += 1
     return {
         "neighbor_tool_calls": selected,
         "neighbor_expand_requested": False,
+        "neighbor_empty_expansion_count": empty_count,
         "token_used": token_used,
         "status": "retrieving",
     }
@@ -590,11 +601,10 @@ async def analyze_evidence(state: AgentState, config: RunnableConfig) -> dict:
     )
     metrics.update(_round_metrics_snapshot(metrics))
 
-    counter = int(
+    round_start_counter = int(
         metrics.get("round_start_no_new_evidence_rounds", state.get("no_new_evidence_rounds", 0))
     )
-    if not metrics["round_had_new_evidence"]:
-        counter += 1
+    counter = 0 if metrics["round_had_new_evidence"] else round_start_counter + 1
 
     return {
         "findings": new_findings,
