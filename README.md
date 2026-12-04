@@ -277,6 +277,7 @@ M3 已将 API-6 内部编排升级为 LangGraph 七节点状态机：查询规�
 命中七类终止策略之一即收尾。LLM 可通过 `fetch_adjacent_chunks` 工具选择“相关但上下文不完整”的命中分片，
 服务端按 `doc_id + chunk_index` 批量补召前后邻居，补召结果进入同一轮证据分析与引用白名单；
 锚点数与全程新增分片数有上限，调用次数不设固定上限，由最大轮次、Token 预算与超时兜底；补召分片降权计分且不抬高 `max_score`。
+充分性决策若判断缺口来自局部上下文，可回到相邻分片选择再补召一次，不消耗新轮次；同一轮多次补召只保留一条迭代记录。
 迁移 `0003_langgraph_checkpoints` 由 Alembic 管理 LangGraph checkpointer 表。
 
 M4 已实现 API-7 `POST /ask/stream`（SSE）与 API-8 会话历史：流式按 `started →

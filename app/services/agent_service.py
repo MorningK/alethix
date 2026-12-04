@@ -79,6 +79,8 @@ def _initial_state(
         "neighbor_total_chunk_count": 0,
         "neighbor_chunk_count": 0,
         "neighbor_expanded_chunk_ids": [],
+        "neighbor_expand_requested": False,
+        "pending_decision": None,
         "token_used": 0,
         "started_at": monotonic(),
         "iterations": [],

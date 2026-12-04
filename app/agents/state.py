@@ -74,6 +74,14 @@ class IterationRecord(BaseModel):
     neighbor_chunk_count: int = 0
 
 
+class PendingDecision(TypedDict):
+    """回退到邻居补召前暂存的决策理由。"""
+
+    reason: str
+    missing_information: str
+    neighbor_reason: str
+
+
 class AgentState(TypedDict):
     """LangGraph 图状态。"""
 
@@ -107,6 +115,8 @@ class AgentState(TypedDict):
     neighbor_total_chunk_count: int
     neighbor_chunk_count: int
     neighbor_expanded_chunk_ids: Annotated[list[str], operator.add]
+    neighbor_expand_requested: bool
+    pending_decision: PendingDecision | None
 
     # ===== 预算与观测 =====
     token_used: int

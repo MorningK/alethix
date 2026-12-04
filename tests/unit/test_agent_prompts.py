@@ -69,6 +69,24 @@ def test_prompts_include_full_json_schema_without_markdown_fence():
         assert "```" not in prompt
 
 
+def test_decide_prompt_describes_neighbor_expand_rules():
+    summary = "- chunk_id=chunk-1 | doc_id=doc-1 | chunk_index=3 | score=0.80"
+    prompt = render_decide_next_step(
+        "风险？",
+        ["发现"],
+        [],
+        [],
+        1,
+        3,
+        retrieved_chunks_summary=summary,
+    )
+    assert "need_neighbor_expand" in prompt
+    assert "neighbor_reason" in prompt
+    assert "局部上下文" in prompt
+    assert summary in prompt
+    assert '"$schema"' in prompt
+
+
 def test_select_neighbor_prompt_exposes_only_candidate_chunks():
     candidates = "- chunk_id=chunk-1 | doc_id=doc-1 | chunk_index=3 | score=0.80"
     prompt = render_select_neighbor_chunks("风险？", candidates, max_anchors=2, max_span=2)

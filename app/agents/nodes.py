@@ -15,7 +15,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 
 from app.agents import prompts, runtime
-from app.agents.routing import resolve_stop_reason
+from app.agents.routing import can_expand_neighbors, resolve_stop_reason
 from app.agents.schemas import (
     AnalyzeEvidenceOutput,
     FinalAnswerOutput,
@@ -274,12 +274,21 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
     }
 
 
-def _format_neighbor_candidates(chunks: list[StateRetrievedChunk], limit: int) -> str:
-    """给工具选择节点提供精简候选，避免把整篇原文塞进 Prompt。"""
+def _format_neighbor_candidates(
+    chunks: list[StateRetrievedChunk],
+    limit: int,
+    *,
+    exclude_ids: set[str] | None = None,
+) -> str:
+    """给工具选择/决策节点提供精简候选，避免把整篇原文塞进 Prompt。"""
     lines: list[str] = []
-    for chunk in chunks[:limit]:
+    for chunk in chunks:
         if chunk.chunk_index is None:
             continue
+        if exclude_ids and chunk.chunk_id in exclude_ids:
+            continue
+        if len(lines) >= limit:
+            break
         snippet = " ".join(chunk.content.strip().split())[:160]
         lines.append(
             f"- chunk_id={chunk.chunk_id} | doc_id={chunk.doc_id} | "
@@ -294,13 +303,21 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
     deps = runtime.get_agent_deps(config)
     settings = deps.settings
     if state.get("stop_reason"):
-        return {"neighbor_tool_calls": [], "status": "retrieving"}
+        return {
+            "neighbor_tool_calls": [],
+            "neighbor_expand_requested": False,
+            "status": "retrieving",
+        }
 
     remaining_chunks = int(settings.agent_neighbor_max_chunks) - int(
         state.get("neighbor_total_chunk_count", 0)
     )
     if remaining_chunks <= 0:
-        return {"neighbor_tool_calls": [], "status": "retrieving"}
+        return {
+            "neighbor_tool_calls": [],
+            "neighbor_expand_requested": False,
+            "status": "retrieving",
+        }
 
     expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
     candidates = [
@@ -309,7 +326,11 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
         if chunk.chunk_index is not None and chunk.chunk_id not in expanded
     ]
     if not candidates:
-        return {"neighbor_tool_calls": [], "status": "retrieving"}
+        return {
+            "neighbor_tool_calls": [],
+            "neighbor_expand_requested": False,
+            "status": "retrieving",
+        }
 
     max_anchors = max(1, int(settings.agent_neighbor_max_anchors))
     candidate_limit = max_anchors * 3
@@ -377,6 +398,7 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
 
     return {
         "neighbor_tool_calls": selected,
+        "neighbor_expand_requested": False,
         "token_used": token_used,
         "status": "retrieving",
     }
@@ -544,15 +566,23 @@ async def analyze_evidence(state: AgentState, config: RunnableConfig) -> dict:
 
 
 async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
-    """NODE-4：判断证据是否充分并写入迭代记录。"""
+    """NODE-4：判断证据是否充分，必要时回退到相邻分片选择。"""
     deps = runtime.get_agent_deps(config)
     settings = deps.settings
     metrics = runtime.get_metrics(config)
     pre_stop = state.get("stop_reason")
+    expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
+    candidate_summary = _format_neighbor_candidates(
+        list(state.get("retrieved_chunks") or []),
+        int(settings.agent_max_evidence_per_round),
+        exclude_ids=expanded,
+    )
 
     is_sufficient = False
     missing_information = ""
     next_queries: list[str] = []
+    need_neighbor_expand = False
+    neighbor_reason = ""
     reason = str(pre_stop or "")
     token_used = int(state.get("token_used", 0))
 
@@ -572,6 +602,7 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
                             state.get("max_iterations", settings.agent_max_iterations)
                         ),
                         history_findings=list(metrics.get("history_findings") or []),
+                        retrieved_chunks_summary=candidate_summary,
                     ),
                 )
             ],
@@ -584,12 +615,56 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
         if payload is not None:
             is_sufficient = bool(payload.is_sufficient)
             missing_information = str(payload.missing_information or "")
-            next_queries = _dedupe(list(payload.new_queries)) if not is_sufficient else []
+            need_neighbor_expand = bool(getattr(payload, "need_neighbor_expand", False))
+            neighbor_reason = str(getattr(payload, "neighbor_reason", "") or "")
+            next_queries = (
+                [] if is_sufficient or need_neighbor_expand else _dedupe(list(payload.new_queries))
+            )
             reason = str(payload.reason or "")
 
     projected: dict[str, Any] = dict(state)
     projected.update(is_sufficient=is_sufficient, token_used=token_used)
     stop_reason = resolve_stop_reason(projected, settings=settings)
+
+    can_expand = bool(
+        not pre_stop
+        and not is_sufficient
+        and need_neighbor_expand
+        and stop_reason is None
+        and can_expand_neighbors(state, settings)
+    )
+    if can_expand:
+        pending_raw = dict(state.get("pending_decision") or {})
+        pending_reason = str(pending_raw.get("reason") or "")
+        combined_reason = f"{pending_reason}；{reason}" if pending_reason else reason
+        return {
+            "is_sufficient": False,
+            "missing_information": missing_information
+            or str(pending_raw.get("missing_information") or ""),
+            "next_queries": [],
+            "iterations": [],
+            "stop_reason": None,
+            "neighbor_expand_requested": True,
+            "pending_decision": {
+                "reason": combined_reason,
+                "missing_information": missing_information
+                or str(pending_raw.get("missing_information") or ""),
+                "neighbor_reason": neighbor_reason or str(pending_raw.get("neighbor_reason") or ""),
+            },
+            "token_used": token_used,
+            "status": "deciding",
+        }
+
+    pending_raw = dict(state.get("pending_decision") or {})
+    if pending_raw:
+        prior_reason = str(pending_raw.get("reason") or "")
+        prior_neighbor = str(pending_raw.get("neighbor_reason") or "")
+        reason = f"{prior_reason}；相邻分片补召后：{reason}" if prior_reason else reason
+        if prior_neighbor:
+            reason = f"{reason}（先前补召依据：{prior_neighbor}）"
+        missing_information = missing_information or str(
+            pending_raw.get("missing_information") or ""
+        )
 
     record = IterationRecord(
         iteration=int(state.get("iteration", 0)),
@@ -612,6 +687,8 @@ async def decide_next_step(state: AgentState, config: RunnableConfig) -> dict:
         "next_queries": next_queries,
         "iterations": [record],
         "stop_reason": stop_reason,
+        "neighbor_expand_requested": False,
+        "pending_decision": None,
         "token_used": token_used,
         "status": "deciding",
     }

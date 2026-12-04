@@ -6,6 +6,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 from app.agents.routing import (
+    can_expand_neighbors,
     resolve_stop_reason,
     route_after_decide,
     route_after_select_neighbor,
@@ -94,3 +95,53 @@ def test_settings_fallback(monkeypatch):
     )
     state = _state(no_new_evidence_rounds=1)
     assert resolve_stop_reason(state) == "no_new_evidence"
+
+
+def test_can_expand_neighbors_checks_candidates_and_budget():
+    settings = SimpleNamespace(agent_neighbor_max_chunks=6)
+    chunk = SimpleNamespace(chunk_id="chunk-1", chunk_index=3)
+
+    assert can_expand_neighbors(_state(retrieved_chunks=[chunk]), settings) is True
+    assert can_expand_neighbors(_state(retrieved_chunks=[]), settings) is False
+    assert (
+        can_expand_neighbors(
+            _state(retrieved_chunks=[chunk], neighbor_expanded_chunk_ids=["chunk-1"]), settings
+        )
+        is False
+    )
+    assert (
+        can_expand_neighbors(
+            _state(retrieved_chunks=[chunk], neighbor_total_chunk_count=6), settings
+        )
+        is False
+    )
+
+
+def test_route_after_decide_supports_neighbor_expand_fallback():
+    settings = SimpleNamespace(agent_neighbor_max_chunks=6)
+    chunk = SimpleNamespace(chunk_id="chunk-1", chunk_index=3)
+
+    assert (
+        route_after_decide(
+            _state(neighbor_expand_requested=True, retrieved_chunks=[chunk]), settings=settings
+        )
+        == "select_neighbor_chunks"
+    )
+    assert (
+        route_after_decide(
+            _state(
+                stop_reason="sufficient",
+                neighbor_expand_requested=True,
+                retrieved_chunks=[chunk],
+            ),
+            settings=settings,
+        )
+        == "final_answer"
+    )
+    assert (
+        route_after_decide(
+            _state(neighbor_expand_requested=True, retrieved_chunks=[]), settings=settings
+        )
+        == "plan_queries"
+    )
+    assert route_after_decide(_state(), settings=settings) == "plan_queries"

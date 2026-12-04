@@ -144,6 +144,7 @@ def render_decide_next_step(
     iteration: int,
     max_iterations: int,
     history_findings: list[str] | None = None,
+    retrieved_chunks_summary: str = "",
 ) -> str:
     """NODE-4 充分性判断 Prompt（PRD §7.4）。"""
     return "\n".join(
@@ -152,8 +153,11 @@ def render_decide_next_step(
             "<rules>\n"
             "1. 判断标准是「证据是否足以支撑一个完整、可核验的回答」，而不是「是否找到了任何相关信息」。\n"
             "2. 若证据充分：is_sufficient = true，new_queries 为空数组。\n"
-            "3. 若证据不足：is_sufficient = false，必须在 missing_information 中具体说明「缺什么」，"
-            "并生成 1 到 3 条能补齐该缺口的新查询。\n"
+            "3. 若证据不足：is_sufficient = false，必须在 missing_information 中具体说明「缺什么」。\n"
+            "   3.1 当缺口来自已命中分片的局部上下文（只有结论没有依据、上下文被切断、指代不明、"
+            "表格说明不完整等），且下方候选分片中存在可补召对象时，设 need_neighbor_expand = true，"
+            "并在 neighbor_reason 中说明缺口；此时 new_queries 可为空。\n"
+            "   3.2 其它情况设 need_neighbor_expand = false，并生成 1 到 3 条能补齐缺口的新查询。\n"
             "4. 以下情况必须判定为不充分：\n"
             "   - 用户问题的某个子问题完全没有证据支撑\n"
             "   - 只找到结论但缺少依据或数据\n"
@@ -177,6 +181,14 @@ def render_decide_next_step(
             ),
             "\n已识别的冲突：\n" + _format_list(conflicts),
             "\n已检索过的查询：\n" + _format_list(searched_queries),
+            *(
+                [
+                    "\n可补召的已命中分片（仅在局部上下文缺口场景使用）：\n"
+                    + retrieved_chunks_summary.strip()
+                ]
+                if retrieved_chunks_summary
+                else []
+            ),
             f"\n当前轮次：{iteration} / 最大轮次：{max_iterations}",
             "\n请判断当前证据是否足以回答用户问题。",
             "\n" + _output_format(DECIDE_NEXT_STEP_JSON_SCHEMA),

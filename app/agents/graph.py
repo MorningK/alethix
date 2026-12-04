@@ -2,7 +2,7 @@
 
 拓扑：START → plan_queries → retrieve_documents → select_neighbor_chunks
       →(条件边)→ expand_neighbors → analyze_evidence
-      → decide_next_step →(条件边)→ plan_queries | final_answer → END
+      → decide_next_step →(条件边)→ select_neighbor_chunks | plan_queries | final_answer → END
 
 图结构见 prd/03-agent-design.md §2。编译一次、复用实例（AG-6.4）。
 """
@@ -57,7 +57,11 @@ def build_graph(*, checkpointer: Any | None = None) -> Any:
     builder.add_conditional_edges(
         "decide_next_step",
         route_after_decide,
-        {"plan_queries": "plan_queries", "final_answer": "final_answer"},
+        {
+            "select_neighbor_chunks": "select_neighbor_chunks",
+            "plan_queries": "plan_queries",
+            "final_answer": "final_answer",
+        },
     )
     builder.add_edge("final_answer", END)
 

@@ -309,3 +309,84 @@ async def test_neighbor_tool_expands_evidence_for_citation():
     assert result["neighbor_call_count"] == 1
     assert result["iterations"][0].neighbor_chunk_count == 1
     assert {item.chunk_id for item in result["citations"]} == {"chunk-1", "chunk-2"}
+
+
+async def test_decide_can_loop_back_to_neighbor_selection():
+    async def _select(**kwargs):
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[
+                {
+                    "name": "fetch_adjacent_chunks",
+                    "args": {
+                        "chunk_ids": ["chunk-1"],
+                        "span": 1,
+                        "reason": "结论前上下文被切断",
+                    },
+                    "id": "call-1",
+                }
+            ],
+            token_used=0,
+            fallback_count=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    async def _fetch(**kwargs):
+        return [
+            ServiceHit(
+                chunk_id="chunk-2",
+                document_id="doc-1",
+                content="风险等级为高。",
+                score=0.64,
+                chunk_index=6,
+                source="neighbor",
+            )
+        ]
+
+    result = await _run(
+        decisions=[
+            SufficiencyDecision(
+                is_sufficient=False,
+                missing_information="缺少风险等级依据",
+                new_queries=[],
+                need_neighbor_expand=True,
+                neighbor_reason="结论前上下文被切断",
+                reason="局部上下文不足",
+            ),
+            SufficiencyDecision(
+                is_sufficient=True,
+                missing_information="",
+                new_queries=[],
+                reason="补召后证据充分",
+            ),
+        ],
+        analyses=[
+            AnalyzeEvidenceOutput(
+                findings=["存在合规风险"], used_chunk_ids=["chunk-1"], conflicts=[], reasoning=""
+            ),
+            AnalyzeEvidenceOutput(
+                findings=["存在合规风险", "风险等级为高"],
+                used_chunk_ids=["chunk-1", "chunk-2"],
+                conflicts=[],
+                reasoning="",
+            ),
+        ],
+        final=FinalAnswerOutput(
+            answer="答案 [chunk-1] [chunk-2]",
+            confidence="high",
+            citations=[
+                {"chunk_id": "chunk-1", "document_id": "doc-1"},
+                {"chunk_id": "chunk-2", "document_id": "doc-1"},
+            ],
+        ),
+        call_with_tools=_select,
+        fetch_neighbors=_fetch,
+    )
+
+    assert result["stop_reason"] == "sufficient"
+    assert result["neighbor_call_count"] == 1
+    assert len(result["iterations"]) == 1
+    assert result["iterations"][0].iteration == 1
+    assert "相邻分片补召后" in result["iterations"][0].reason
+    assert {item.chunk_id for item in result["citations"]} == {"chunk-1", "chunk-2"}

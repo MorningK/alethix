@@ -37,6 +37,11 @@ class SufficiencyDecision(BaseModel):
     new_queries: list[str] = Field(
         default_factory=list, max_length=3, description="建议的下一轮查询"
     )
+    need_neighbor_expand: bool = Field(
+        default=False,
+        description="缺口来自已命中分片的局部上下文时，请求回到相邻分片选择",
+    )
+    neighbor_reason: str = Field(default="", description="请求相邻分片补召时说明具体上下文缺口")
     reason: str = Field(description="判断理由")
 
 

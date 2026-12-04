@@ -12,7 +12,7 @@ from typing import Literal
 from app.agents.state import AgentState
 from app.core.config import get_settings
 
-Route = Literal["plan_queries", "final_answer"]
+Route = Literal["plan_queries", "select_neighbor_chunks", "final_answer"]
 NeighborRoute = Literal["expand_neighbors", "analyze_evidence"]
 
 
@@ -63,6 +63,27 @@ def route_after_select_neighbor(state: AgentState) -> NeighborRoute:
     return "expand_neighbors" if state.get("neighbor_tool_calls") else "analyze_evidence"
 
 
-def route_after_decide(state: AgentState) -> Route:
-    """依据 decide_next_step 已记录的 stop_reason 决定路由。"""
-    return "final_answer" if state.get("stop_reason") else "plan_queries"
+def can_expand_neighbors(state: AgentState, settings=None) -> bool:
+    """判断是否还有可补召的相邻分片与全局预算。"""
+    s = settings or get_settings()
+    expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
+    candidates = [
+        chunk
+        for chunk in (state.get("retrieved_chunks") or [])
+        if getattr(chunk, "chunk_index", None) is not None
+        and getattr(chunk, "chunk_id", None) not in expanded
+    ]
+    if not candidates:
+        return False
+    remaining = int(s.agent_neighbor_max_chunks) - int(state.get("neighbor_total_chunk_count", 0))
+    return remaining > 0
+
+
+def route_after_decide(state: AgentState, *, settings=None) -> Route:
+    """依据决策结果、回退信号与预算决定下一步。"""
+    if state.get("stop_reason"):
+        return "final_answer"
+    s = settings or get_settings()
+    if state.get("neighbor_expand_requested") and can_expand_neighbors(state, s):
+        return "select_neighbor_chunks"
+    return "plan_queries"

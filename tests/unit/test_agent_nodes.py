@@ -129,6 +129,8 @@ def _state(**overrides) -> dict:
         neighbor_total_chunk_count=0,
         neighbor_chunk_count=0,
         neighbor_expanded_chunk_ids=[],
+        neighbor_expand_requested=False,
+        pending_decision=None,
         token_used=0,
         started_at=monotonic(),
         iterations=[],
@@ -620,3 +622,130 @@ async def test_account_accumulates_duration_and_logs_summary(caplog):
     assert record.token_used == 8
     assert record.fallback_count == 1
     assert record.llm_call_count == 1
+
+
+async def test_decide_requests_neighbor_expand_and_defers_iteration():
+    llm = FakeLLM(
+        _result(
+            SufficiencyDecision(
+                is_sufficient=False,
+                missing_information="只找到结论，缺少依据",
+                new_queries=[],
+                need_neighbor_expand=True,
+                neighbor_reason="结论前的上下文被切断",
+                reason="局部上下文不足",
+            )
+        )
+    )
+    state = _state(
+        iteration=1,
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
+    )
+
+    result = await nodes.decide_next_step(state, _config(llm))
+
+    assert result["neighbor_expand_requested"] is True
+    assert result["iterations"] == []
+    assert result["stop_reason"] is None
+    assert result["next_queries"] == []
+    assert result["pending_decision"]["neighbor_reason"] == "结论前的上下文被切断"
+    assert result["pending_decision"]["reason"] == "局部上下文不足"
+
+
+async def test_decide_ignores_neighbor_request_without_candidates():
+    llm = FakeLLM(
+        _result(
+            SufficiencyDecision(
+                is_sufficient=False,
+                missing_information="缺少依据",
+                new_queries=[],
+                need_neighbor_expand=True,
+                neighbor_reason="上下文不足",
+                reason="无候选可补召",
+            )
+        )
+    )
+
+    result = await nodes.decide_next_step(_state(iteration=1, retrieved_chunks=[]), _config(llm))
+
+    assert result["neighbor_expand_requested"] is False
+    assert len(result["iterations"]) == 1
+    assert result["iterations"][0].decision == "continue"
+
+
+async def test_decide_merges_pending_decision_into_final_record():
+    llm = FakeLLM(
+        _result(
+            SufficiencyDecision(
+                is_sufficient=False,
+                missing_information="仍缺具体数据",
+                new_queries=["补查"],
+                need_neighbor_expand=False,
+                reason="补召后仍不充分",
+            )
+        )
+    )
+    state = _state(
+        iteration=1,
+        pending_decision={
+            "reason": "缺口在上下文",
+            "missing_information": "缺少依据",
+            "neighbor_reason": "结论前被切断",
+        },
+    )
+
+    result = await nodes.decide_next_step(state, _config(llm))
+
+    record = result["iterations"][0]
+    assert result["neighbor_expand_requested"] is False
+    assert result["pending_decision"] is None
+    assert result["next_queries"] == ["补查"]
+    assert "相邻分片补召后：补召后仍不充分" in record.reason
+    assert "先前补召依据：结论前被切断" in record.reason
+    assert record.missing_information == "仍缺具体数据"
+
+
+async def test_select_neighbor_chunks_clears_expand_request():
+    async def _select(**kwargs):
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[
+                {
+                    "name": "fetch_adjacent_chunks",
+                    "args": {"chunk_ids": ["chunk-1"], "span": 1, "reason": "补上下文"},
+                    "id": "call-1",
+                }
+            ],
+            token_used=0,
+            fallback_count=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    state = _state(
+        neighbor_expand_requested=True,
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
+    )
+
+    result = await nodes.select_neighbor_chunks(state, _config(FakeLLM(), call_with_tools=_select))
+
+    assert result["neighbor_expand_requested"] is False
+    assert result["neighbor_tool_calls"][0]["chunk_ids"] == ["chunk-1"]
