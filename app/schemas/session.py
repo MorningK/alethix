@@ -9,6 +9,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.ask import StopReason
 from app.schemas.document import Citation
 
 
@@ -54,3 +55,7 @@ class MessageItem(BaseModel):
     agent_run_id: str | None = None
     confidence: str | None = None
     citations: list[Citation] = Field(default_factory=list)
+    stop_reason: StopReason | None = None
+    iteration_count: int | None = None
+    duration_ms: int | None = None
+    token_used: int | None = None

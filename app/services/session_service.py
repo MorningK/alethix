@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
-from app.models.agent import Answer
+from app.models.agent import AgentRun, Answer
 from app.models.agent import Citation as CitationORM
 from app.models.base import utcnow
 from app.models.document import Document
@@ -206,8 +206,11 @@ async def list_messages(
     messages = list(rows.scalars().all())
 
     run_ids = [str(item.agent_run_id) for item in messages if item.agent_run_id]
+    runs_by_id: dict[str, AgentRun] = {}
     answers_by_run: dict[str, Answer] = {}
     if run_ids:
+        run_rows = await db.execute(select(AgentRun).where(AgentRun.id.in_(run_ids)))
+        runs_by_id = {str(row.id): row for row in run_rows.scalars().all()}
         answer_rows = await db.execute(select(Answer).where(Answer.agent_run_id.in_(run_ids)))
         answers_by_run = {str(row.agent_run_id): row for row in answer_rows.scalars().all()}
 
@@ -234,7 +237,11 @@ async def list_messages(
 
     items: list[MessageItem] = []
     for item in messages:
+        run = runs_by_id.get(str(item.agent_run_id)) if item.agent_run_id else None
         answer = answers_by_run.get(str(item.agent_run_id)) if item.agent_run_id else None
+        stop_reason = run.stop_reason if run and run.stop_reason else None
+        if stop_reason is None and answer:
+            stop_reason = answer.stop_reason
         items.append(
             MessageItem(
                 message_id=str(item.id),
@@ -244,6 +251,10 @@ async def list_messages(
                 agent_run_id=str(item.agent_run_id) if item.agent_run_id else None,
                 confidence=answer.confidence if answer else None,
                 citations=citations_by_answer.get(str(answer.id), []) if answer else [],
+                stop_reason=stop_reason,
+                iteration_count=run.iteration_count if run else None,
+                duration_ms=run.duration_ms if run else None,
+                token_used=run.token_used if run else None,
             )
         )
     return Page[MessageItem](items=items, total=total, page=page, page_size=page_size)

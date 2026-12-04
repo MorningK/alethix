@@ -113,10 +113,14 @@ def test_list_messages_returns_paginated_history(client, monkeypatch):
             items=[
                 MessageItem(
                     message_id="1024",
-                    role="user",
-                    content="主要风险有哪些？",
+                    role="assistant",
+                    content="根据文档，主要风险包括数据合规风险。",
                     created_at=datetime(2026, 9, 4, 10, 5, tzinfo=UTC),
-                    agent_run_id=None,
+                    agent_run_id="c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f",
+                    stop_reason="sufficient",
+                    iteration_count=3,
+                    duration_ms=4200,
+                    token_used=1280,
                 )
             ],
             total=1,
@@ -133,6 +137,10 @@ def test_list_messages_returns_paginated_history(client, monkeypatch):
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["message_id"] == "1024"
+    assert body["items"][0]["stop_reason"] == "sufficient"
+    assert body["items"][0]["iteration_count"] == 3
+    assert body["items"][0]["duration_ms"] == 4200
+    assert body["items"][0]["token_used"] == 1280
     assert calls == {
         "session_id": session_id,
         "user_id": USER_ID,

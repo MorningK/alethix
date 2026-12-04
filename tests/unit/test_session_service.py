@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
-from app.models.agent import Answer
+from app.models.agent import AgentRun, Answer
 from app.models.agent import Citation as CitationORM
 from app.models.session import Message, Session
 from app.schemas.session import SessionCreateRequest
@@ -101,6 +101,18 @@ async def test_list_messages_assembles_citations_in_order():
         confidence="medium",
         stop_reason="sufficient",
     )
+    agent_run = AgentRun(
+        id=run_id,
+        session_id=SESSION_ID,
+        user_id=USER_ID,
+        question="主要风险有哪些？",
+        document_ids=[DOC_ID],
+        status="done",
+        stop_reason="no_new_evidence",
+        iteration_count=3,
+        token_used=1280,
+        duration_ms=4200,
+    )
     citation = CitationORM(
         id=1,
         answer_id=answer_id,
@@ -118,6 +130,7 @@ async def test_list_messages_assembles_citations_in_order():
             _result(scalar=SESSION_ID),
             _result(count=2),
             _result(rows=[message]),
+            _result(rows=[agent_run]),
             _result(rows=[answer]),
             _result(rows=[citation]),
         ]
@@ -130,6 +143,62 @@ async def test_list_messages_assembles_citations_in_order():
     assert page.items[0].message_id == "9"
     assert page.items[0].confidence == "medium"
     assert page.items[0].citations[0].quote == "数据合规风险"
+    assert page.items[0].stop_reason == "no_new_evidence"
+    assert page.items[0].iteration_count == 3
+    assert page.items[0].duration_ms == 4200
+    assert page.items[0].token_used == 1280
+
+
+async def test_list_messages_falls_back_to_answer_stop_reason():
+    run_id = "d6e7f8a9-0b1c-4d2e-3f40-5a6b7c8d9e0f"
+    answer_id = "c2f3e4d5-6a7b-8c9d-0e1f-2a3b4c5d6e7f"
+    message = Message(
+        id=10,
+        session_id=SESSION_ID,
+        role="assistant",
+        content="根据文档，结论已足够。",
+        agent_run_id=run_id,
+        seq=4,
+        created_at=datetime(2026, 9, 4, 10, 10, tzinfo=UTC),
+    )
+    answer = Answer(
+        id=answer_id,
+        agent_run_id=run_id,
+        session_id=SESSION_ID,
+        content=message.content,
+        confidence="high",
+        stop_reason="sufficient",
+    )
+    agent_run = AgentRun(
+        id=run_id,
+        session_id=SESSION_ID,
+        user_id=USER_ID,
+        question="结论是否充分？",
+        document_ids=[DOC_ID],
+        status="done",
+        stop_reason=None,
+        iteration_count=2,
+        token_used=640,
+        duration_ms=2100,
+    )
+    db = FakeDb(
+        [
+            _result(scalar=SESSION_ID),
+            _result(count=4),
+            _result(rows=[message]),
+            _result(rows=[agent_run]),
+            _result(rows=[answer]),
+            _result(rows=[]),
+        ]
+    )
+
+    page = await session_service.list_messages(
+        session_id=SESSION_ID, user_id=USER_ID, db=db, page=1, page_size=20
+    )
+    assert page.items[0].stop_reason == "sufficient"
+    assert page.items[0].iteration_count == 2
+    assert page.items[0].duration_ms == 2100
+    assert page.items[0].token_used == 640
 
 
 async def test_list_messages_rejects_unowned_session():

@@ -1,5 +1,5 @@
 import type { Citation } from './document';
-import type { Confidence } from './ask';
+import type { Confidence, StopReason } from './ask';
 
 /** 会话，对应 DM-4 */
 export interface Session {
@@ -25,6 +25,10 @@ export interface Message {
   agent_run_id: string | null;
   confidence?: Confidence;
   citations?: Citation[];
+  stop_reason?: StopReason | null;
+  iteration_count?: number | null;
+  duration_ms?: number | null;
+  token_used?: number | null;
 }
 
 /** 分页响应，对应 prd/05-api-spec.md §1.3 */
