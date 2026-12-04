@@ -79,11 +79,10 @@ def can_expand_neighbors(state: AgentState, settings=None) -> bool:
     return remaining > 0
 
 
-def route_after_decide(state: AgentState, *, settings=None) -> Route:
-    """依据决策结果、回退信号与预算决定下一步。"""
+def route_after_decide(state: AgentState) -> Route:
+    """依据决策节点写入的回退信号决定下一步。"""
     if state.get("stop_reason"):
         return "final_answer"
-    s = settings or get_settings()
-    if state.get("neighbor_expand_requested") and can_expand_neighbors(state, s):
+    if state.get("neighbor_expand_requested"):
         return "select_neighbor_chunks"
     return "plan_queries"

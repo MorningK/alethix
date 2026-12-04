@@ -122,8 +122,8 @@ async def test_fetch_neighbor_chunks_filters_dedupes_and_decays(monkeypatch):
         return [
             _point(),
             _neighbor_point("neighbor-1", 2),
-            _neighbor_point("neighbor-2", 4),
             _neighbor_point("neighbor-1", 2),
+            _neighbor_point("neighbor-2", 4),
         ]
 
     monkeypatch.setattr(qdrant_service, "scroll_points", _scroll)
@@ -160,3 +160,22 @@ async def test_fetch_neighbor_chunks_fails_open(monkeypatch):
         settings=_settings(),
     )
     assert hits == []
+
+
+async def test_fetch_neighbor_chunks_excludes_current_evidence(monkeypatch):
+    def _scroll(*args, **kwargs):
+        return [
+            _point(),
+            _neighbor_point("neighbor-1", 2),
+            _neighbor_point("neighbor-2", 4),
+        ]
+
+    monkeypatch.setattr(qdrant_service, "scroll_points", _scroll)
+    hits = await retrieval_service.fetch_neighbor_chunks(
+        user_id=USER_ID,
+        anchors=[NeighborAnchor(CHUNK_ID, DOC_ID, 3, 0.8)],
+        exclude_ids=["neighbor-1"],
+        max_chunks=1,
+        settings=_settings(),
+    )
+    assert [hit.chunk_id for hit in hits] == ["neighbor-2"]

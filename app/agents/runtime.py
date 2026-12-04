@@ -93,7 +93,9 @@ def build_run_config(
                 "history_findings": [],
             },
         },
-        "recursion_limit": rounds * 10 + int(deps.settings.agent_neighbor_max_chunks) * 4 + 8,
+        "recursion_limit": rounds * 10
+        + (int(deps.settings.agent_neighbor_max_chunks) + 2 * rounds) * 4
+        + 8,
     }
 
 

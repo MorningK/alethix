@@ -168,6 +168,7 @@ async def fetch_neighbor_chunks(
     user_id: str,
     anchors: Sequence[NeighborAnchor],
     document_ids: Sequence[str] | None = None,
+    exclude_ids: Sequence[str] | None = None,
     span: int = 1,
     max_chunks: int = 6,
     score_decay: float = 0.8,
@@ -218,6 +219,7 @@ async def fetch_neighbor_chunks(
         return []
 
     anchor_ids = {anchor.chunk_id for anchor in normalized}
+    excluded_ids = set(exclude_ids or ())
     score_by_doc: dict[str, float] = {}
     for anchor in normalized:
         score_by_doc[anchor.document_id] = max(
@@ -234,7 +236,12 @@ async def fetch_neighbor_chunks(
             score=score_by_doc.get(doc_id, 0.0) * score_decay,
             source="neighbor",
         )
-        if chunk is None or chunk.chunk_id in anchor_ids or chunk.chunk_id in seen_ids:
+        if (
+            chunk is None
+            or chunk.chunk_id in anchor_ids
+            or chunk.chunk_id in excluded_ids
+            or chunk.chunk_id in seen_ids
+        ):
             continue
         seen_ids.add(chunk.chunk_id)
         chunks.append(chunk)

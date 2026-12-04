@@ -137,6 +137,7 @@ class AgentState(TypedDict):
 | `is_sufficient` | 覆盖 | NODE-4 | 路由 |
 | `no_new_evidence_rounds` | 覆盖 | NODE-3 | 路由 |
 | `neighbor_expand_requested` | 覆盖 | NODE-4 | 路由 / NODE-2A |
+| `neighbor_empty_expansion_count` | 覆盖 | NODE-2A / NODE-2B | NODE-2A（连续零产出短路） |
 | `pending_decision` | 覆盖 | NODE-4 | NODE-4（合并同轮迭代记录） |
 | `token_used` | 覆盖 | 各 LLM 节点 | 路由 |
 | `stop_reason` | 覆盖 | NODE-1 / NODE-2 / 路由 | 路由 / NODE-5 |
@@ -303,8 +304,8 @@ class PlanQueriesOutput(BaseModel):
 3. 调用 LLM 提取发现。
 4. 校验 `used_chunk_ids`：过滤掉不在本轮 `retrieved_chunks` 中的 `chunk_id`（防幻觉）。
 5. 计算新增证据：本轮 `used_chunk_ids` 与历史 `used_chunk_ids` 的差集。
-   - 差集为空且 `findings` 无新增 → `no_new_evidence_rounds += 1`
-   - 否则 → `no_new_evidence_rounds = 0`
+   - 同一轮可能多次执行分析（决策回退补召后重跑），findings / conflicts / new_chunk_count 在轮次级累计，并在下一次 `retrieve_documents` 时重置。
+   - `no_new_evidence_rounds` 按**轮**统计：只有本轮所有分析都无新增证据时才 +1，否则保持 0。
 
 **输出模型**
 
@@ -514,7 +515,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | AG-1.5 | **MVP**：纯 Dense 检索，每查询召回 `AGENT_TOP_K_PER_QUERY = 10` 条，多查询合并后截断至 `AGENT_MAX_EVIDENCE_PER_ROUND = 12` 条。 |
 | AG-1.6 | 多查询结果按 `chunk_id` 合并去重，同一 `chunk_id` 保留**最高分**。 |
 | AG-1.7 | 同一 `query` 的 Embedding 结果在 Redis 缓存 24h（键 `emb:q:{hash}`），降低重复调用（NFR-5.3）。 |
-| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文，合并进同轮证据集；`decide_next_step` 判定缺口来自局部上下文时可回退到 `select_neighbor_chunks`，不消耗新轮次。通过最多 2 个锚点、最多 6 个新增分片与已扩展锚点去重控制成本，调用次数不设固定上限，由最大轮次、Token 预算与超时兜底。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
+| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文；已在本轮证据中的分片在应用上限前排除，补召结果在 `agent_max_evidence_per_round` 中预留名额，确保进入同轮证据集。`decide_next_step` 判定缺口来自局部上下文时可回退到 `select_neighbor_chunks`，不消耗新轮次。通过最多 2 个锚点、最多 6 个新增分片、已扩展锚点去重与连续 2 次零产出短路控制成本；调用次数不设固定上限，由最大轮次、Token 预算与超时兜底。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
 | AG-1.9 | **Rerank 接入位（阶段三）**：初筛召回放宽至 20~50 条，经 Rerank 精排后保留 8~12 条。接口保持 `RetrievalService.search()` 不变，内部切换实现。 |
 | AG-1.10 | **混合检索接入位（阶段三）**：Dense + Sparse(BM25) 双路召回后 RRF 融合。对合同、法规、技术文档（专有名词与条款号密集）收益显著。 |
 
@@ -812,7 +813,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | --- | --- | --- |
 | （图启动） | `started` | `agent_run_id`、`session_id`、`question` |
 | `plan_queries` | `iteration` | `iteration`、`queries` |
-| `retrieve_documents` → `analyze_evidence` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score`、`neighbor_chunk_count` |
+| `retrieve_documents` → `analyze_evidence` | `retrieved` | `iteration`、`retrieved_chunk_count`、`max_score`、`neighbor_chunk_count`；同一 iteration 仅推送一次，决策回退导致的重复分析不重复推送 |
 | `analyze_evidence` | （并入 `reasoning`） | `findings`、`conflicts` |
 | `decide_next_step` | `reasoning` | `decision`、`reason`、`missing_information` |
 | `final_answer` | `final_answer` | `answer`、`confidence`、`citations`、`stop_reason` |

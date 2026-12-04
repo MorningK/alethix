@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from types import SimpleNamespace
 
@@ -358,3 +359,65 @@ def test_parse_failure_log_has_no_response_snippet(caplog):
     record = next(item for item in caplog.records if item.getMessage() == "结构化输出解析失败")
     assert "snippet" not in record.__dict__
     assert secret not in caplog.text
+
+
+async def test_invoke_structured_counts_failed_attempt_duration(monkeypatch):
+    class LLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def ainvoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                await asyncio.sleep(0.01)
+                raise RuntimeError("timeout")
+            return FakeResponse(
+                '{"queries": ["风险"]}', usage={"input_tokens": 4, "output_tokens": 2}
+            )
+
+    llm = LLM()
+    monkeypatch.setattr(llm_service, "build_llm", lambda *a, **k: llm)
+
+    result = await llm_service.invoke_structured(
+        PlanQueriesOutput,
+        messages=[("user", "生成查询")],
+        settings=_settings(),
+        node="plan_queries",
+    )
+
+    assert isinstance(result.payload, PlanQueriesOutput)
+    assert result.fallback_count == 1
+    assert result.duration_ms >= 10
+
+
+def test_usage_estimates_native_tool_call_tokens():
+    response = SimpleNamespace(
+        content="",
+        tool_calls=[
+            {
+                "name": "fetch_adjacent_chunks",
+                "args": {"chunk_ids": ["chunk-1"], "reason": "上下文不完整"},
+            }
+        ],
+        usage_metadata=None,
+    )
+
+    prompt, completion = llm_service._usage(response)
+
+    assert prompt == 0
+    assert completion > 0
+
+
+def test_extract_tool_calls_does_not_log_unregistered_name(caplog):
+    caplog.set_level(logging.WARNING, logger="app.services.llm_service")
+    untrusted_name = "x" * 200
+    response = SimpleNamespace(tool_calls=[{"name": untrusted_name, "args": {}, "id": "call-1"}])
+
+    calls = llm_service._extract_tool_calls(
+        response, [SimpleNamespace(name="fetch_adjacent_chunks")]
+    )
+
+    assert calls == []
+    record = next(item for item in caplog.records if item.getMessage() == "忽略未注册的工具调用")
+    assert record.reason == "unregistered"
+    assert untrusted_name not in caplog.text

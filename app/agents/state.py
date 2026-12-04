@@ -116,6 +116,7 @@ class AgentState(TypedDict):
     neighbor_chunk_count: int
     neighbor_expanded_chunk_ids: Annotated[list[str], operator.add]
     neighbor_expand_requested: bool
+    neighbor_empty_expansion_count: int
     pending_decision: PendingDecision | None
 
     # ===== 预算与观测 =====

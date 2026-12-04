@@ -117,31 +117,10 @@ def test_can_expand_neighbors_checks_candidates_and_budget():
     )
 
 
-def test_route_after_decide_supports_neighbor_expand_fallback():
-    settings = SimpleNamespace(agent_neighbor_max_chunks=6)
-    chunk = SimpleNamespace(chunk_id="chunk-1", chunk_index=3)
-
+def test_route_after_decide_trusts_decision_signal_only():
+    assert route_after_decide(_state(neighbor_expand_requested=True)) == "select_neighbor_chunks"
     assert (
-        route_after_decide(
-            _state(neighbor_expand_requested=True, retrieved_chunks=[chunk]), settings=settings
-        )
-        == "select_neighbor_chunks"
-    )
-    assert (
-        route_after_decide(
-            _state(
-                stop_reason="sufficient",
-                neighbor_expand_requested=True,
-                retrieved_chunks=[chunk],
-            ),
-            settings=settings,
-        )
+        route_after_decide(_state(stop_reason="sufficient", neighbor_expand_requested=True))
         == "final_answer"
     )
-    assert (
-        route_after_decide(
-            _state(neighbor_expand_requested=True, retrieved_chunks=[]), settings=settings
-        )
-        == "plan_queries"
-    )
-    assert route_after_decide(_state(), settings=settings) == "plan_queries"
+    assert route_after_decide(_state()) == "plan_queries"

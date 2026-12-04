@@ -130,6 +130,7 @@ def _state(**overrides) -> dict:
         neighbor_chunk_count=0,
         neighbor_expanded_chunk_ids=[],
         neighbor_expand_requested=False,
+        neighbor_empty_expansion_count=0,
         pending_decision=None,
         token_used=0,
         started_at=monotonic(),
@@ -749,3 +750,131 @@ async def test_select_neighbor_chunks_clears_expand_request():
 
     assert result["neighbor_expand_requested"] is False
     assert result["neighbor_tool_calls"][0]["chunk_ids"] == ["chunk-1"]
+
+
+async def test_expand_neighbors_reserves_slots_and_accumulates_count():
+    captured: dict = {}
+
+    async def _fetch(**kwargs):
+        captured.update(kwargs)
+        captured["exclude_ids"] = set(kwargs["exclude_ids"])
+        return [
+            ServiceHit(
+                chunk_id="neighbor-3",
+                document_id="doc-1",
+                content="风险等级为高。",
+                score=0.64,
+                chunk_index=5,
+                source="neighbor",
+            )
+        ]
+
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="风险A",
+                score=0.9,
+                filename="报告.pdf",
+                chunk_index=3,
+            ),
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-2",
+                content="风险B",
+                score=0.9,
+                filename="报告.pdf",
+                chunk_index=4,
+            ),
+        ],
+        neighbor_tool_calls=[{"chunk_ids": ["chunk-1"], "span": 1, "reason": "补上下文"}],
+        neighbor_chunk_count=1,
+    )
+    config = _config(
+        FakeLLM(),
+        fetch_neighbors=_fetch,
+        settings=_settings(agent_max_evidence_per_round=2),
+    )
+
+    result = await nodes.expand_neighbors(state, config)
+
+    ids = {chunk.chunk_id for chunk in result["retrieved_chunks"]}
+    assert "neighbor-3" in ids
+    assert len(ids) == 2
+    assert captured["exclude_ids"] == {"chunk-1", "chunk-2"}
+    assert result["neighbor_chunk_count"] == 2
+    assert result["neighbor_empty_expansion_count"] == 0
+
+
+async def test_select_neighbor_chunks_stops_after_zero_yield_cycles():
+    invoked = False
+
+    async def _select(**kwargs):
+        nonlocal invoked
+        invoked = True
+        return _no_tool_selection()
+
+    state = _state(
+        neighbor_empty_expansion_count=2,
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
+    )
+
+    result = await nodes.select_neighbor_chunks(state, _config(FakeLLM(), call_with_tools=_select))
+
+    assert invoked is False
+    assert result["neighbor_tool_calls"] == []
+
+
+async def test_analyze_evidence_accumulates_round_local_results():
+    llm = FakeLLM(
+        _result(
+            AnalyzeEvidenceOutput(
+                findings=["新发现"], used_chunk_ids=["chunk-1"], conflicts=[], reasoning=""
+            )
+        ),
+        _result(
+            AnalyzeEvidenceOutput(
+                findings=["新发现"], used_chunk_ids=["chunk-1"], conflicts=[], reasoning=""
+            )
+        ),
+    )
+    state = _state(
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ]
+    )
+    config = _config(llm)
+
+    first = await nodes.analyze_evidence(state, config)
+    second = await nodes.analyze_evidence({**state, **first}, config)
+
+    metrics = config["configurable"]["metrics"]
+    assert metrics["last_findings"] == ["新发现"]
+    assert metrics["last_new_chunk_count"] == 1
+    assert second["no_new_evidence_rounds"] == 0
+
+
+async def test_retrieve_documents_early_return_resets_neighbor_count():
+    result = await nodes.retrieve_documents(
+        _state(stop_reason="sufficient", queries=[], neighbor_chunk_count=3),
+        _config(FakeLLM()),
+    )
+    assert result["neighbor_chunk_count"] == 0
+    assert result["neighbor_tool_calls"] == []

@@ -192,13 +192,32 @@ def _append_hint(messages: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     return result
 
 
+def _response_text_for_tokens(response: Any) -> str:
+    """把原生 tool_calls 的文本也纳入无 usage 时的 completion 估算。"""
+    parts: list[str] = [_extract_text(getattr(response, "content", ""))]
+    for item in getattr(response, "tool_calls", None) or []:
+        if isinstance(item, dict):
+            name = item.get("name")
+            args = item.get("args") or {}
+        else:
+            name = getattr(item, "name", None)
+            args = getattr(item, "args", {}) or {}
+        parts.append(str(name or ""))
+        if args:
+            try:
+                parts.append(json.dumps(args, ensure_ascii=False, default=str))
+            except Exception:  # noqa: BLE001
+                parts.append(str(args))
+    return "\n".join(part for part in parts if part)
+
+
 def _usage(response: Any) -> tuple[int, int]:
     metadata = getattr(response, "usage_metadata", None) or {}
     prompt = int(metadata.get("input_tokens") or metadata.get("prompt_tokens") or 0)
     completion = int(metadata.get("output_tokens") or metadata.get("completion_tokens") or 0)
     if prompt or completion:
         return prompt, completion
-    return 0, _estimate_tokens(_extract_text(getattr(response, "content", "")))
+    return 0, _estimate_tokens(_response_text_for_tokens(response))
 
 
 def _log_llm_call(
@@ -457,6 +476,7 @@ async def invoke_structured(
     ]
 
     for builder, current_messages, attempt, step, model_role in attempts:
+        attempt_started = perf_counter()
         try:
             call = await _invoke_raw(
                 builder,
@@ -468,6 +488,7 @@ async def invoke_structured(
                 payload_type=schema.__name__,
             )
         except Exception as exc:  # noqa: BLE001
+            total_duration_ms += max(0, int((perf_counter() - attempt_started) * 1000))
             logger.warning(
                 "结构化输出调用失败",
                 extra=safe_extra(
@@ -480,10 +501,10 @@ async def invoke_structured(
             )
             continue
 
+        total_duration_ms += max(0, int((perf_counter() - attempt_started) * 1000))
         response = call.response
         prompt_tokens += call.prompt_tokens
         completion_tokens += call.completion_tokens
-        total_duration_ms += call.duration_ms
         call_log = {
             "node": node,
             "step": call.step,
@@ -616,7 +637,7 @@ def _extract_tool_calls(response: Any, tools: Sequence[Any]) -> list[dict[str, A
             args = getattr(item, "args", {}) or {}
             call_id = getattr(item, "id", "") or ""
         if name not in allowed:
-            logger.warning("忽略未注册的工具调用", extra=safe_extra(tool=str(name)))
+            logger.warning("忽略未注册的工具调用", extra=safe_extra(reason="unregistered"))
             continue
         calls.append(
             {
@@ -656,6 +677,7 @@ async def invoke_with_tools(
     ]
 
     for builder, current_messages, attempt, step, model_role in attempts:
+        attempt_started = perf_counter()
         try:
             call = await _invoke_tools_or_json(
                 builder,
@@ -668,6 +690,7 @@ async def invoke_with_tools(
                 fallback_schema_name=fallback_schema.__name__,
             )
         except Exception as exc:  # noqa: BLE001
+            total_duration_ms += max(0, int((perf_counter() - attempt_started) * 1000))
             logger.warning(
                 "工具选择调用失败",
                 extra=safe_extra(
@@ -680,10 +703,10 @@ async def invoke_with_tools(
             )
             continue
 
+        total_duration_ms += max(0, int((perf_counter() - attempt_started) * 1000))
         response = call.response
         prompt_tokens += call.prompt_tokens
         completion_tokens += call.completion_tokens
-        total_duration_ms += call.duration_ms
         call_log = {
             "node": node,
             "step": call.step,

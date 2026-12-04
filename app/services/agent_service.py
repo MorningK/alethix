@@ -80,6 +80,7 @@ def _initial_state(
         "neighbor_chunk_count": 0,
         "neighbor_expanded_chunk_ids": [],
         "neighbor_expand_requested": False,
+        "neighbor_empty_expansion_count": 0,
         "pending_decision": None,
         "token_used": 0,
         "started_at": monotonic(),
@@ -274,6 +275,7 @@ async def _emit_node_event(
     state: dict[str, Any],
     metrics: dict[str, Any],
     event_sink: Callable[[str, dict[str, Any]], Awaitable[None]],
+    emitted_retrieved_iterations: set[int] | None = None,
 ) -> None:
     """把节点完成的增量映射为 SSE 过程事件（AG-5.4：不发送原文）。"""
     if node_name == "plan_queries":
@@ -286,16 +288,20 @@ async def _emit_node_event(
             },
         )
     elif node_name == "analyze_evidence":
-        await event_sink(
-            "retrieved",
-            {
-                "iteration": int(state.get("iteration") or 0),
-                "retrieved_chunk_count": len(state.get("retrieved_chunks") or []),
-                "new_chunk_count": int(metrics.get("last_new_chunk_count", 0)),
-                "max_score": float(state.get("max_score") or 0.0),
-                "neighbor_chunk_count": int(state.get("neighbor_chunk_count", 0)),
-            },
-        )
+        iteration = int(state.get("iteration") or 0)
+        if emitted_retrieved_iterations is None or iteration not in emitted_retrieved_iterations:
+            if emitted_retrieved_iterations is not None:
+                emitted_retrieved_iterations.add(iteration)
+            await event_sink(
+                "retrieved",
+                {
+                    "iteration": iteration,
+                    "retrieved_chunk_count": len(state.get("retrieved_chunks") or []),
+                    "new_chunk_count": int(metrics.get("last_new_chunk_count", 0)),
+                    "max_score": float(state.get("max_score") or 0.0),
+                    "neighbor_chunk_count": int(state.get("neighbor_chunk_count", 0)),
+                },
+            )
     elif node_name == "decide_next_step":
         await event_sink(
             "reasoning",
@@ -370,11 +376,20 @@ async def stream_research(
     current: dict[str, Any] = dict(state)
     graph = get_graph()
 
+    emitted_retrieved_iterations: set[int] = set()
+
     async def _consume() -> dict[str, Any]:
         async for chunk in graph.astream(state, config=config, stream_mode="updates"):
             for node_name, delta in chunk.items():
                 _merge_delta(current, delta)
-                await _emit_node_event(node_name, delta, current, metrics, event_sink)
+                await _emit_node_event(
+                    node_name,
+                    delta,
+                    current,
+                    metrics,
+                    event_sink,
+                    emitted_retrieved_iterations,
+                )
         return current
 
     try:

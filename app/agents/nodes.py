@@ -72,6 +72,24 @@ def _dedupe(values: list[str]) -> list[str]:
     )
 
 
+def _reset_round_metrics(metrics: dict[str, Any], state: AgentState) -> None:
+    """重置仅属于当前检索轮的统计，供多次 analyze 累计。"""
+    metrics["round_new_chunk_count"] = 0
+    metrics["round_findings"] = []
+    metrics["round_conflicts"] = []
+    metrics["round_had_new_evidence"] = False
+    metrics["round_start_no_new_evidence_rounds"] = int(state.get("no_new_evidence_rounds", 0))
+
+
+def _round_metrics_snapshot(metrics: dict[str, Any]) -> dict[str, Any]:
+    """读取当前轮累计统计，供迭代记录与流式事件使用。"""
+    return {
+        "last_new_chunk_count": int(metrics.get("round_new_chunk_count", 0)),
+        "last_findings": list(metrics.get("round_findings") or []),
+        "last_conflicts": list(metrics.get("round_conflicts") or []),
+    }
+
+
 def _sanitize_answer_markers(answer: str, valid_ids: set[str]) -> tuple[str, list[str]]:
     """只移除 UUID 形状且不在白名单中的引用标记，保留普通方括号文本。"""
     invalid: list[str] = []
@@ -209,10 +227,19 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
     settings = deps.settings
     metrics = runtime.get_metrics(config)
     started = monotonic()
+    _reset_round_metrics(metrics, state)
 
     if state.get("stop_reason") or not state.get("queries"):
         metrics["last_retrieval_duration_ms"] = 0
-        return {"retrieved_chunks": [], "max_score": 0.0, "status": "retrieving"}
+        return {
+            "retrieved_chunks": [],
+            "max_score": 0.0,
+            "neighbor_tool_calls": [],
+            "neighbor_chunk_count": 0,
+            "neighbor_empty_expansion_count": 0,
+            "neighbor_expand_requested": False,
+            "status": "retrieving",
+        }
 
     tasks = [
         deps.retrieve(
@@ -269,6 +296,8 @@ async def retrieve_documents(state: AgentState, config: RunnableConfig) -> dict:
         "max_score": max_score,
         "neighbor_tool_calls": [],
         "neighbor_chunk_count": 0,
+        "neighbor_empty_expansion_count": 0,
+        "neighbor_expand_requested": False,
         "stop_reason": "low_relevance" if max_score < settings.agent_score_threshold else None,
         "status": "retrieving",
     }
@@ -312,7 +341,7 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
     remaining_chunks = int(settings.agent_neighbor_max_chunks) - int(
         state.get("neighbor_total_chunk_count", 0)
     )
-    if remaining_chunks <= 0:
+    if remaining_chunks <= 0 or int(state.get("neighbor_empty_expansion_count", 0)) >= 2:
         return {
             "neighbor_tool_calls": [],
             "neighbor_expand_requested": False,
@@ -332,7 +361,8 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
             "status": "retrieving",
         }
 
-    max_anchors = max(1, int(settings.agent_neighbor_max_anchors))
+    max_anchors = min(2, max(1, int(settings.agent_neighbor_max_anchors)))
+    max_span = min(2, max(1, int(settings.agent_neighbor_span)))
     candidate_limit = max_anchors * 3
     result = await deps.call_with_tools(
         fallback_schema=NeighborToolSelection,
@@ -343,7 +373,7 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
                     question=state["question"],
                     candidates=_format_neighbor_candidates(candidates, candidate_limit),
                     max_anchors=max_anchors,
-                    max_span=max(1, int(settings.agent_neighbor_span)),
+                    max_span=max_span,
                 ),
             )
         ],
@@ -377,7 +407,6 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
     allowed_ids = {chunk.chunk_id for chunk in candidates[:candidate_limit]}
     selected: list[dict[str, Any]] = []
     seen: set[str] = set()
-    max_span = max(1, int(settings.agent_neighbor_span))
     for call in raw_calls:
         chunk_ids = [
             chunk_id
@@ -439,11 +468,14 @@ async def expand_neighbors(state: AgentState, config: RunnableConfig) -> dict:
     if not anchors:
         return {"neighbor_tool_calls": [], "status": "retrieving"}
 
+    current = list(state.get("retrieved_chunks") or [])
+    existing_ids = {chunk.chunk_id for chunk in current}
     try:
         hits = await deps.fetch_neighbors(
             user_id=state["user_id"],
             anchors=anchors,
             document_ids=list(state.get("document_ids") or []),
+            exclude_ids=existing_ids,
             span=span,
             max_chunks=remaining,
             score_decay=settings.agent_neighbor_score_decay,
@@ -453,8 +485,6 @@ async def expand_neighbors(state: AgentState, config: RunnableConfig) -> dict:
         logger.warning("邻居工具执行失败", extra=safe_extra(reason=type(exc).__name__))
         hits = []
 
-    current = list(state.get("retrieved_chunks") or [])
-    existing_ids = {chunk.chunk_id for chunk in current}
     added_state: list[StateRetrievedChunk] = []
     added_hits: list[ServiceRetrievedChunk] = []
     for hit in hits:
@@ -476,17 +506,23 @@ async def expand_neighbors(state: AgentState, config: RunnableConfig) -> dict:
             )
         )
 
+    cap = int(settings.agent_max_evidence_per_round)
+    retained_neighbor_state = sorted(added_state, key=lambda chunk: chunk.score, reverse=True)[:cap]
+    retained_ids = {chunk.chunk_id for chunk in retained_neighbor_state}
+    retained_hits = [hit for hit in added_hits if hit.chunk_id in retained_ids]
+    kept_current = sorted(current, key=lambda chunk: chunk.score, reverse=True)[
+        : cap - len(retained_neighbor_state)
+    ]
     merged = sorted(
-        [*current, *added_state],
+        [*kept_current, *retained_neighbor_state],
         key=lambda chunk: chunk.score,
         reverse=True,
-    )[: int(settings.agent_max_evidence_per_round)]
-    retained_ids = {chunk.chunk_id for chunk in merged}
-    retained_hits = [hit for hit in added_hits if hit.chunk_id in retained_ids]
+    )
+    metrics = runtime.get_metrics(config)
     for hit in retained_hits:
-        metrics = runtime.get_metrics(config)
         metrics.setdefault("hits_by_id", {})[hit.chunk_id] = asdict(hit)
 
+    empty_count = 0 if retained_hits else int(state.get("neighbor_empty_expansion_count", 0)) + 1
     return {
         "retrieved_chunks": merged,
         "neighbor_tool_calls": [],
@@ -494,7 +530,8 @@ async def expand_neighbors(state: AgentState, config: RunnableConfig) -> dict:
         "neighbor_call_count": int(state.get("neighbor_call_count", 0)) + 1,
         "neighbor_total_chunk_count": int(state.get("neighbor_total_chunk_count", 0))
         + len(retained_hits),
-        "neighbor_chunk_count": len(retained_hits),
+        "neighbor_chunk_count": int(state.get("neighbor_chunk_count", 0)) + len(retained_hits),
+        "neighbor_empty_expansion_count": empty_count,
         "status": "retrieving",
     }
 
@@ -506,11 +543,7 @@ async def analyze_evidence(state: AgentState, config: RunnableConfig) -> dict:
     metrics = runtime.get_metrics(config)
 
     if state.get("stop_reason"):
-        metrics.update(
-            last_new_chunk_count=0,
-            last_findings=[],
-            last_conflicts=[],
-        )
+        metrics.update(_round_metrics_snapshot(metrics))
         return {"status": "analyzing"}
 
     context = _build_retrieved_context(
@@ -547,13 +580,21 @@ async def analyze_evidence(state: AgentState, config: RunnableConfig) -> dict:
         if item not in previous_conflicts
     ]
 
-    no_new = not new_ids and not new_findings
-    counter = int(state.get("no_new_evidence_rounds", 0)) + 1 if no_new else 0
-    metrics.update(
-        last_new_chunk_count=len(new_ids),
-        last_findings=new_findings,
-        last_conflicts=new_conflicts,
+    metrics["round_new_chunk_count"] = int(metrics.get("round_new_chunk_count", 0)) + len(new_ids)
+    metrics["round_findings"] = _dedupe([*list(metrics.get("round_findings") or []), *new_findings])
+    metrics["round_conflicts"] = _dedupe(
+        [*list(metrics.get("round_conflicts") or []), *new_conflicts]
     )
+    metrics["round_had_new_evidence"] = bool(
+        metrics.get("round_had_new_evidence") or new_ids or new_findings
+    )
+    metrics.update(_round_metrics_snapshot(metrics))
+
+    counter = int(
+        metrics.get("round_start_no_new_evidence_rounds", state.get("no_new_evidence_rounds", 0))
+    )
+    if not metrics["round_had_new_evidence"]:
+        counter += 1
 
     return {
         "findings": new_findings,
