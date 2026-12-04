@@ -75,10 +75,10 @@ function messageToAnswer(message: Message): ChatAnswer | undefined {
     agent_run_id: message.agent_run_id ?? '',
     answer: message.content,
     confidence: message.confidence ?? 'medium',
-    stop_reason: null,
-    iteration_count: 0,
-    duration_ms: 0,
-    token_used: 0,
+    stop_reason: message.stop_reason ?? null,
+    iteration_count: message.iteration_count ?? 0,
+    duration_ms: message.duration_ms ?? 0,
+    token_used: message.token_used ?? 0,
     citations: message.citations ?? [],
   };
 }

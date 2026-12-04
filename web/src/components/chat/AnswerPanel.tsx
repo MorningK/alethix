@@ -1,6 +1,7 @@
 import { Alert, Tag, Typography } from 'antd';
 import { XMarkdown } from '@ant-design/x-markdown';
 import type { ChatAnswer } from '@/utils/chatAdapters';
+import { formatDurationAsMinutesSeconds, formatTokenCount } from '@/utils/format';
 import { CONFIDENCE_COLOR, CONFIDENCE_LABEL, stopReasonMeta } from '@/utils/stopReason';
 
 interface AnswerPanelProps {
@@ -10,7 +11,6 @@ interface AnswerPanelProps {
 /** 最终答案内容：Markdown 正文 + 置信度与终止原因。 */
 export function AnswerPanel({ answer }: AnswerPanelProps) {
   const meta = stopReasonMeta(answer.stop_reason);
-  const seconds = Math.max(1, Math.round(answer.duration_ms / 1000));
 
   return (
     <div className="paper-answer flex flex-col gap-3">
@@ -19,9 +19,10 @@ export function AnswerPanel({ answer }: AnswerPanelProps) {
           置信度：{CONFIDENCE_LABEL[answer.confidence]}
         </Tag>
         <Tag>{meta.label}</Tag>
-        <Typography.Text type="secondary" className="text-xs">
-          共 {answer.iteration_count || 1} 轮 · 耗时约 {seconds} 秒 · 消耗 {answer.token_used}{' '}
-          tokens
+        <Typography.Text type="secondary" className="text-xs" title={`${answer.token_used} tokens`}>
+          共 {answer.iteration_count} 轮 · 耗时约{' '}
+          {formatDurationAsMinutesSeconds(answer.duration_ms)} · 消耗{' '}
+          {formatTokenCount(answer.token_used)} tokens
         </Typography.Text>
       </div>
 
