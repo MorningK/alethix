@@ -233,6 +233,23 @@
   box-shadow: 0 1px 2px rgba(59, 47, 47, 0.06);
 }
 
+.paper-chat-panel .ant-bubble-list {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.paper-chat-panel .ant-bubble-list-scroll-box {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.paper-chat-panel .ant-bubble-body,
+.paper-chat-panel .ant-bubble-footer {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .paper-hero {
   border: 1px solid var(--color-paper-line);
   border-radius: 14px;
@@ -317,8 +334,37 @@
   background: var(--color-surface-muted);
 }
 
+.paper-citations,
+.paper-citations .ant-collapse-content,
+.paper-citations .ant-collapse-content-box,
+.paper-citations .ant-collapse-content-box > div,
+.paper-citation {
+  width: 100%;
+  min-width: 0;
+}
+
 .paper-citation-name {
   color: var(--color-brand-dark) !important;
+  overflow-wrap: anywhere;
+}
+
+.paper-citation-quote {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.paper-citation-quote .citation-markdown {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.paper-citation-quote table {
+  display: block;
+  width: max-content;
+  min-width: 100%;
 }
 
 .paper-research-chain .ant-thought-chain-item {

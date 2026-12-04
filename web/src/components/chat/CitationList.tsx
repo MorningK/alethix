@@ -50,12 +50,14 @@ export function CitationList({ citations, defaultOpen = false }: CitationListPro
                       </Typography.Text>
                     )}
                   </div>
-                  <XMarkdown
-                    content={citation.quote}
-                    className="citation-markdown text-ink-muted border-brand-light border-l-2 pl-3 text-xs"
-                    openLinksInNewTab
-                    escapeRawHtml
-                  />
+                  <div className="paper-citation-quote border-brand-light border-l-2 pl-3">
+                    <XMarkdown
+                      content={citation.quote}
+                      className="citation-markdown text-ink-muted text-xs"
+                      openLinksInNewTab
+                      escapeRawHtml
+                    />
+                  </div>
                 </div>
               ))}
             </div>
