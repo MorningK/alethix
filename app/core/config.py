@@ -83,10 +83,8 @@ class Settings(BaseSettings):
     agent_session_lock_ttl_seconds: int = 180
 
     # ---------------- 相邻分片补召工具（LLM 自主调用） ----------------
-    # agent_neighbor_max_calls=0 可关闭该能力，用于灰度与回归对照。
     agent_neighbor_span: int = 1
     agent_neighbor_max_anchors: int = 2
-    agent_neighbor_max_calls: int = 2
     agent_neighbor_max_chunks: int = 6
     agent_neighbor_score_decay: float = 0.8
 

@@ -497,7 +497,7 @@ Filter 构造规范与 payload 索引要求见 [04-data-model.md §4.3](./04-dat
 | AG-1.5 | **MVP**：纯 Dense 检索，每查询召回 `AGENT_TOP_K_PER_QUERY = 10` 条，多查询合并后截断至 `AGENT_MAX_EVIDENCE_PER_ROUND = 12` 条。 |
 | AG-1.6 | 多查询结果按 `chunk_id` 合并去重，同一 `chunk_id` 保留**最高分**。 |
 | AG-1.7 | 同一 `query` 的 Embedding 结果在 Redis 缓存 24h（键 `emb:q:{hash}`），降低重复调用（NFR-5.3）。 |
-| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文，合并进同轮证据集；通过每轮一次选择、最多 2 个锚点、全程最多 2 次调用与最多 6 个新增分片控制成本。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
+| AG-1.8 | **相邻切片召回（已实现）**：LLM 通过 `fetch_adjacent_chunks` 工具自主选择“相关但上下文不完整”的命中分片，服务端按 `doc_id + chunk_index ∈ [i-span, i+span]` 批量 scroll 补召上下文，合并进同轮证据集；通过每轮一次选择、最多 2 个锚点、最多 6 个新增分片与已扩展锚点去重控制成本，调用次数不设固定上限，由最大轮次、Token 预算与超时兜底。补召分片降权计分、不抬高 `max_score`，并进入引用白名单。 |
 | AG-1.9 | **Rerank 接入位（阶段三）**：初筛召回放宽至 20~50 条，经 Rerank 精排后保留 8~12 条。接口保持 `RetrievalService.search()` 不变，内部切换实现。 |
 | AG-1.10 | **混合检索接入位（阶段三）**：Dense + Sparse(BM25) 双路召回后 RRF 融合。对合同、法规、技术文档（专有名词与条款号密集）收益显著。 |
 

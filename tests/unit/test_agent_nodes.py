@@ -468,7 +468,49 @@ async def test_select_neighbor_chunks_uses_llm_tool_call():
     assert result["token_used"] == 4
 
 
-async def test_select_neighbor_chunks_skips_when_call_budget_exhausted():
+async def test_select_neighbor_chunks_allows_calls_after_previous_calls():
+    invoked = False
+
+    async def _select(**kwargs):
+        nonlocal invoked
+        invoked = True
+        return SimpleNamespace(
+            payload=None,
+            tool_calls=[
+                {
+                    "name": "fetch_adjacent_chunks",
+                    "args": {"chunk_ids": ["chunk-1"], "span": 1, "reason": "缺依据"},
+                    "id": "call-1",
+                }
+            ],
+            token_used=0,
+            fallback_count=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    state = _state(
+        neighbor_call_count=2,
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
+    )
+    config = _config(FakeLLM(), call_with_tools=_select)
+
+    result = await nodes.select_neighbor_chunks(state, config)
+
+    assert invoked is True
+    assert result["neighbor_tool_calls"][0]["chunk_ids"] == ["chunk-1"]
+
+
+async def test_select_neighbor_chunks_skips_when_chunk_budget_exhausted():
     invoked = False
 
     async def _select(**kwargs):
@@ -483,14 +525,23 @@ async def test_select_neighbor_chunks_skips_when_call_budget_exhausted():
             completion_tokens=0,
         )
 
-    config = _config(
-        FakeLLM(),
-        call_with_tools=_select,
-        settings=_settings(agent_neighbor_max_calls=2),
+    state = _state(
+        neighbor_total_chunk_count=6,
+        retrieved_chunks=[
+            RetrievedChunk(
+                doc_id="doc-1",
+                chunk_id="chunk-1",
+                content="存在合规风险。",
+                score=0.8,
+                filename="报告.pdf",
+                chunk_index=3,
+            )
+        ],
     )
-    result = await nodes.select_neighbor_chunks(
-        _state(neighbor_call_count=2, retrieved_chunks=[]), config
-    )
+    config = _config(FakeLLM(), call_with_tools=_select)
+
+    result = await nodes.select_neighbor_chunks(state, config)
+
     assert invoked is False
     assert result["neighbor_tool_calls"] == []
 

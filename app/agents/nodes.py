@@ -293,12 +293,13 @@ async def select_neighbor_chunks(state: AgentState, config: RunnableConfig) -> d
     """NODE-3：由 LLM 自主决定是否补召相邻分片。"""
     deps = runtime.get_agent_deps(config)
     settings = deps.settings
-    max_calls = int(settings.agent_neighbor_max_calls)
-    if (
-        state.get("stop_reason")
-        or max_calls <= 0
-        or int(state.get("neighbor_call_count", 0)) >= max_calls
-    ):
+    if state.get("stop_reason"):
+        return {"neighbor_tool_calls": [], "status": "retrieving"}
+
+    remaining_chunks = int(settings.agent_neighbor_max_chunks) - int(
+        state.get("neighbor_total_chunk_count", 0)
+    )
+    if remaining_chunks <= 0:
         return {"neighbor_tool_calls": [], "status": "retrieving"}
 
     expanded = set(state.get("neighbor_expanded_chunk_ids") or [])
