@@ -42,8 +42,12 @@ export function AnswerPanel({ answer }: AnswerPanelProps) {
           置信度：{CONFIDENCE_LABEL[answer.confidence]}
         </Tag>
         <Tag>{meta.label}</Tag>
-        <Typography.Text type="secondary" className="text-xs" title={`${answer.token_used} tokens`}>
-          共 {answer.iteration_count} 轮 · 耗时约{' '}
+        <Typography.Text
+          type="secondary"
+          className="text-xs"
+          title={`${answer.token_used ?? '-'} tokens`}
+        >
+          共 {answer.iteration_count ?? '-'} 轮 · 耗时约{' '}
           {formatDurationAsMinutesSeconds(answer.duration_ms)} · 消耗{' '}
           {formatTokenCount(answer.token_used)} tokens
         </Typography.Text>

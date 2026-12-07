@@ -92,7 +92,7 @@ export function ChatPage() {
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(list);
     const mutationObserver = new MutationObserver(measure);
-    mutationObserver.observe(list, { childList: true, subtree: true });
+    mutationObserver.observe(list, { childList: true, subtree: true, characterData: true });
     return () => {
       cancelAnimationFrame(frame);
       resizeObserver.disconnect();
@@ -268,7 +268,7 @@ export function ChatPage() {
                 <ChatMessageList items={bubbleItems} />
               )}
             </div>
-            <div className="border-paper-line shrink-0 border-t p-3">
+            <div className="border-paper-line shrink-0 border-t p-3 pr-20 xl:pr-3">
               <ChatComposer
                 value={value}
                 running={timelineState.running}
