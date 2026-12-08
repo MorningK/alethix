@@ -158,8 +158,12 @@ export function ChatPage() {
     };
   }, [history.items, selectedRunId]);
 
-  const isLiveResearch = timelineState.running || Boolean(timelineState.currentQuestion);
-  const displayedRunId = isLiveResearch ? null : historyChain.runId;
+  const isLiveResearch =
+    timelineState.running ||
+    (Boolean(timelineState.currentQuestion) && !timelineState.error && !timelineState.aborted);
+  // 显式选中历史 run 时，始终覆盖 live 视图；避免终态或历史刷新失败后无法回放。
+  const showHistoryChain = !isLiveResearch || Boolean(selectedRunId);
+  const displayedRunId = showHistoryChain ? historyChain.runId : null;
 
   const bubbleItems = useMemo(
     () =>
@@ -188,16 +192,16 @@ export function ChatPage() {
     () => toResearchChainItems(timelineState.timeline, timelineState.finalAnswer),
     [timelineState.timeline, timelineState.finalAnswer],
   );
-  const chainItems = isLiveResearch ? liveChainItems : historyChain.items;
-  const chainKey = isLiveResearch
-    ? `live-${timelineState.currentQuestion ?? 'running'}`
-    : `history-${historyChain.runId ?? 'empty'}`;
+  const chainItems = showHistoryChain ? historyChain.items : liveChainItems;
+  const chainKey = showHistoryChain
+    ? `history-${historyChain.runId ?? 'empty'}`
+    : `live-${timelineState.currentQuestion ?? 'running'}`;
 
   const research = (
     <ResearchChain
       key={chainKey}
       items={chainItems}
-      emptyText={isLiveResearch ? undefined : historyChain.emptyText}
+      emptyText={showHistoryChain ? historyChain.emptyText : undefined}
     />
   );
   const scopeTags = scopeIds.length ? (
