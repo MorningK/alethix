@@ -25,7 +25,7 @@ dependencies = [
 
   # LLM 与编排
   "langchain>=0.3",
-  "langchain-openai>=0.2",
+  "langchain-openai>=1.0",
   "langgraph>=0.2",
   "langgraph-checkpoint-postgres>=3.0.5,<3.1.0",
   "psycopg[binary]>=3.2",

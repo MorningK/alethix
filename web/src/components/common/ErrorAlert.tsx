@@ -13,7 +13,7 @@ export function ErrorAlert({ message, onClose, onRetry, traceId }: ErrorAlertPro
     <Alert
       type="error"
       showIcon
-      message={message}
+      title={message}
       description={
         traceId ? (
           <Collapse

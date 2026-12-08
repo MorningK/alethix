@@ -72,7 +72,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
             type="error"
             showIcon
             className="paper-alert"
-            message={createSession.isError ? '新建会话失败，请重试' : '删除会话失败，请重试'}
+            title={createSession.isError ? '新建会话失败，请重试' : '删除会话失败，请重试'}
           />
         </div>
       )}
@@ -101,7 +101,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
             type="warning"
             showIcon
             className="paper-alert m-2"
-            message="会话列表加载失败"
+            title="会话列表加载失败"
             description="历史消息仍可通过原链接查看，稍后可刷新页面重试。"
           />
         )}

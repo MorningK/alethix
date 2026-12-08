@@ -85,10 +85,10 @@ def parse_document(path: str, source_format: str) -> ParseResult:
 
 def parse_pdf(path: str) -> ParseResult:
     """解析 PDF：逐页提取正文 / 章节 / 表格，保留页码与文档标题。"""
-    import fitz  # PyMuPDF
+    import pymupdf
 
     try:
-        doc = fitz.open(path)
+        doc = pymupdf.open(path)
     except Exception as exc:  # noqa: BLE001
         raise ApiError(ERR_DOC_UNREADABLE, f"PDF 打开失败：{exc}", status=400) from exc
 

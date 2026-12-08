@@ -26,9 +26,9 @@ def _make_pdf(
     path, *, text: str | None = "Hello world. Second sentence.", title: str | None = None
 ):
     """用 PyMuPDF 生成最小 PDF（默认字体仅支持 ASCII，测试文本用英文）。"""
-    import fitz
+    import pymupdf
 
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     if text:
         page.insert_text((72, 72), text)
@@ -99,7 +99,7 @@ def test_parse_text_rejects_empty(tmp_path):
 
 
 @pytest.mark.skipif(
-    __import__("importlib.util", fromlist=["util"]).find_spec("fitz") is None,
+    __import__("importlib.util", fromlist=["util"]).find_spec("pymupdf") is None,
     reason="PyMuPDF 未安装",
 )
 def test_parse_pdf_extracts_text_pages_and_title(tmp_path):
@@ -116,7 +116,7 @@ def test_parse_pdf_extracts_text_pages_and_title(tmp_path):
 
 
 @pytest.mark.skipif(
-    __import__("importlib.util", fromlist=["util"]).find_spec("fitz") is None,
+    __import__("importlib.util", fromlist=["util"]).find_spec("pymupdf") is None,
     reason="PyMuPDF 未安装",
 )
 def test_parse_pdf_rejects_empty_document(tmp_path):
@@ -129,17 +129,17 @@ def test_parse_pdf_rejects_empty_document(tmp_path):
 
 
 @pytest.mark.skipif(
-    __import__("importlib.util", fromlist=["util"]).find_spec("fitz") is None,
+    __import__("importlib.util", fromlist=["util"]).find_spec("pymupdf") is None,
     reason="PyMuPDF 未安装",
 )
 def test_parse_pdf_rejects_encrypted(tmp_path):
-    import fitz
+    import pymupdf
 
     path = tmp_path / "encrypted.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 72), "Encrypted content here.")
-    doc.save(str(path), encryption=fitz.PDF_ENCRYPT_AES_128, user_pw="secret")
+    doc.save(str(path), encryption=pymupdf.PDF_ENCRYPT_AES_128, user_pw="secret")
     doc.close()
 
     with pytest.raises(ApiError) as exc:

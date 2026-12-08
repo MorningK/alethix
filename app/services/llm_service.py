@@ -108,7 +108,7 @@ def build_llm(
         "temperature": settings.llm_temperature if temperature is None else temperature,
         "timeout": settings.llm_timeout_seconds,
         "max_retries": settings.llm_max_retries,
-        "max_tokens": settings.llm_max_tokens,
+        "max_completion_tokens": settings.llm_max_tokens,
         "api_key": settings.resolved_llm_api_key,
         "base_url": settings.resolved_llm_base_url,
         # 兼容 vLLM / DeepSeek / Qwen 等 OpenAI 兼容端点

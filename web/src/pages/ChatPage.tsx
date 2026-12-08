@@ -181,7 +181,7 @@ export function ChatPage() {
         <Alert
           type="info"
           showIcon
-          message="尚未选择会话"
+          title="尚未选择会话"
           description="请先在文档管理页选择文档并发起提问，系统会为本次调研创建会话。"
         />
       )}
@@ -314,7 +314,7 @@ export function ChatPage() {
       <Drawer
         title="调研过程"
         placement="right"
-        width={400}
+        size={400}
         open={researchOpen}
         onClose={() => setResearchOpen(false)}
         className="paper-drawer"
@@ -324,7 +324,7 @@ export function ChatPage() {
       <Drawer
         title="会话信息"
         placement="left"
-        width={320}
+        size={320}
         open={sessionOpen}
         onClose={() => setSessionOpen(false)}
         className="paper-drawer"

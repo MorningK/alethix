@@ -49,7 +49,7 @@ export function ProcessingList({ documents, statusById }: ProcessingListProps) {
                 <Alert
                   type="warning"
                   showIcon
-                  message="处理时间已超过 10 分钟，请稍后刷新状态或重新上传该文件"
+                  title="处理时间已超过 10 分钟，请稍后刷新状态或重新上传该文件"
                 />
               )}
             </div>
