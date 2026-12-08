@@ -111,7 +111,7 @@ def build_citations(
 ) -> tuple[list[Citation], int]:
     """返回白名单引用与被剔除的伪造 chunk_id 数量。"""
     s = settings or get_settings()
-    quote_chars = getattr(s, "citation_quote_chars", DEFAULT_QUOTE_CHARS) or DEFAULT_QUOTE_CHARS
+    quote_chars = getattr(s, "citation_quote_chars", DEFAULT_QUOTE_CHARS)
 
     hit_by_id = {hit.chunk_id: hit for hit in hits}
     declared = list(dict.fromkeys(used_chunk_ids or []))
