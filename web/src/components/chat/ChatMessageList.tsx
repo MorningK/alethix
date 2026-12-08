@@ -43,7 +43,7 @@ export function ChatMessageList({ items }: ChatMessageListProps) {
       items={items as Parameters<typeof Bubble.List>[0]['items']}
       role={roles}
       autoScroll
-      className="min-h-0 flex-1 overflow-auto px-4 py-5"
+      className="min-h-0 flex-1 px-4 py-3"
     />
   );
 }

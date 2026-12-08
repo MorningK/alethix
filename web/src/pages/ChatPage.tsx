@@ -5,6 +5,7 @@ import { PanelLeft, PanelRight } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { listDocuments } from '@/api/documents';
 import { ChatComposer } from '@/components/chat/ChatComposer';
+import { ChatEmptyState } from '@/components/chat/ChatEmptyState';
 import { ChatMessageList } from '@/components/chat/ChatMessageList';
 import { ResearchChain } from '@/components/chat/ResearchChain';
 import { SessionRail } from '@/components/session/SessionRail';
@@ -31,6 +32,9 @@ export function ChatPage() {
   });
   const [researchOpen, setResearchOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
+  const [scopeExpanded, setScopeExpanded] = useState(false);
+  const [hiddenScopeCount, setHiddenScopeCount] = useState(0);
+  const scopeListRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null | undefined>(undefined);
   const activeSessionRef = useRef(activeSessionId);
   const turnRef = useRef(0);
@@ -65,6 +69,36 @@ export function ChatPage() {
 
   const excludedDocIds = excluded.sessionId === activeSessionId ? excluded.ids : [];
   const scopeIds = allScopeIds.filter((id) => !excludedDocIds.includes(id));
+
+  useEffect(() => {
+    if (scopeExpanded) return;
+    const list = scopeListRef.current;
+    if (!list) return;
+    const measure = () => {
+      const children = Array.from(list.children) as HTMLElement[];
+      if (children.length === 0) {
+        setHiddenScopeCount(0);
+        return;
+      }
+      const firstTop = children[0].offsetTop;
+      const lineHeight = children[0].offsetHeight || 24;
+      const rowGap = Number.parseFloat(getComputedStyle(list).rowGap) || 0;
+      const hidden = children.filter(
+        (child) => child.offsetTop >= firstTop + (lineHeight + rowGap) * 2,
+      ).length;
+      setHiddenScopeCount(hidden);
+    };
+    const frame = requestAnimationFrame(measure);
+    const resizeObserver = new ResizeObserver(measure);
+    resizeObserver.observe(list);
+    const mutationObserver = new MutationObserver(measure);
+    mutationObserver.observe(list, { childList: true, subtree: true, characterData: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+    };
+  }, [scopeExpanded]);
 
   const handleFinal = useCallback(
     async (event: FinalAnswerEvent, turn: number) => {
@@ -142,34 +176,7 @@ export function ChatPage() {
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-104px)] min-h-[620px] w-full max-w-[1440px] flex-col gap-4">
-      <div className="paper-hero flex shrink-0 items-start justify-between gap-4 px-6 py-4">
-        <div>
-          <Typography.Title level={4} className="paper-title mb-1">
-            智能问答 · 调研工作台
-          </Typography.Title>
-          <Typography.Text className="paper-hero-subtitle text-sm">
-            每一轮检索、证据判断与引用均可逐步核对，答案不会脱离原文依据
-          </Typography.Text>
-        </div>
-        <div className="flex shrink-0 gap-2">
-          <Button
-            icon={<PanelLeft size={16} />}
-            className="paper-research-toggle xl:hidden"
-            onClick={() => setSessionOpen(true)}
-          >
-            会话
-          </Button>
-          <Button
-            icon={<PanelRight size={16} />}
-            className="paper-research-toggle xl:hidden"
-            onClick={() => setResearchOpen(true)}
-          >
-            调研过程
-          </Button>
-        </div>
-      </div>
-
+    <div className="mx-auto flex h-[calc(100vh-104px)] min-h-[620px] w-full max-w-[1440px] flex-col gap-3">
       {!activeSessionId && (
         <Alert
           type="info"
@@ -179,16 +186,18 @@ export function ChatPage() {
         />
       )}
 
-      <div className="flex min-h-0 flex-1 gap-4">
+      <div className="flex min-h-0 flex-1 gap-3">
         <SessionRail activeSessionId={activeSessionId ?? null} className="hidden xl:flex" />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
-          <Card
-            title="检索范围"
-            className="paper-scope-card border-paper-line shrink-0 shadow-sm"
-            styles={{ body: { padding: 12 } }}
-          >
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          <div className="paper-scope-bar flex shrink-0 items-start gap-x-3 gap-y-2 px-3 py-2">
+            <Typography.Text strong className="text-brand-dark mt-0.5 shrink-0 text-xs">
+              检索范围
+            </Typography.Text>
+            <div
+              ref={scopeListRef}
+              className={`paper-scope-tags min-w-0 flex-1${scopeExpanded ? ' is-expanded' : ''}`}
+            >
               {scopeTags}
               {excludedDocIds.length > 0 && (
                 <Button
@@ -205,7 +214,17 @@ export function ChatPage() {
                 </Typography.Text>
               )}
             </div>
-          </Card>
+            {(hiddenScopeCount > 0 || scopeExpanded) && (
+              <Button
+                type="link"
+                size="small"
+                className="shrink-0 px-0"
+                onClick={() => setScopeExpanded((expanded) => !expanded)}
+              >
+                {scopeExpanded ? '收起' : `+${hiddenScopeCount}`}
+              </Button>
+            )}
+          </div>
 
           {timelineState.error && (
             <Alert type="error" showIcon title="调研未能完成" description={timelineState.error} />
@@ -243,14 +262,17 @@ export function ChatPage() {
               </div>
             )}
             <div className="min-h-0 flex-1">
-              <ChatMessageList items={bubbleItems} />
+              {bubbleItems.length === 0 && !timelineState.running ? (
+                <ChatEmptyState onPick={setValue} />
+              ) : (
+                <ChatMessageList items={bubbleItems} />
+              )}
             </div>
-            <div className="border-paper-line shrink-0 border-t p-4">
+            <div className="border-paper-line shrink-0 border-t p-3 pr-20 xl:pr-3">
               <ChatComposer
                 value={value}
                 running={timelineState.running}
                 disabled={!activeSessionId}
-                showPrompts={bubbleItems.length === 0 && !timelineState.running}
                 onChange={setValue}
                 onSubmit={handleSubmit}
                 onCancel={stop}
@@ -266,6 +288,27 @@ export function ChatPage() {
         >
           {research}
         </Card>
+      </div>
+
+      <div className="fixed right-6 bottom-6 z-20 flex flex-col gap-2 xl:hidden">
+        <Button
+          shape="circle"
+          size="large"
+          icon={<PanelLeft size={16} />}
+          aria-label="打开会话"
+          title="会话"
+          className="paper-research-toggle shadow-md"
+          onClick={() => setSessionOpen(true)}
+        />
+        <Button
+          shape="circle"
+          size="large"
+          icon={<PanelRight size={16} />}
+          aria-label="打开调研过程"
+          title="调研过程"
+          className="paper-research-toggle shadow-md"
+          onClick={() => setResearchOpen(true)}
+        />
       </div>
 
       <Drawer

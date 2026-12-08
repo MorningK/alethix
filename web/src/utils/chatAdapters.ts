@@ -13,9 +13,9 @@ export interface ChatAnswer {
   answer: string;
   confidence: Confidence;
   stop_reason: StopReason | null;
-  iteration_count: number;
-  duration_ms: number;
-  token_used: number;
+  iteration_count: number | null;
+  duration_ms: number | null;
+  token_used: number | null;
   citations: Citation[];
 }
 
@@ -75,10 +75,10 @@ function messageToAnswer(message: Message): ChatAnswer | undefined {
     agent_run_id: message.agent_run_id ?? '',
     answer: message.content,
     confidence: message.confidence ?? 'medium',
-    stop_reason: null,
-    iteration_count: 0,
-    duration_ms: 0,
-    token_used: 0,
+    stop_reason: message.stop_reason ?? null,
+    iteration_count: message.iteration_count ?? null,
+    duration_ms: message.duration_ms ?? null,
+    token_used: message.token_used ?? null,
     citations: message.citations ?? [],
   };
 }
