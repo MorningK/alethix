@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -108,7 +109,9 @@ class Iteration(Base):
     retrieved_chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     new_chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_score: Mapped[float | None] = mapped_column(Float)
-    neighbor_chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    neighbor_chunk_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
     findings: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     conflicts: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     decision: Mapped[str] = mapped_column(String(16), nullable=False)

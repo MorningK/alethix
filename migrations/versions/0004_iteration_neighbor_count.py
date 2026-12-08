@@ -23,7 +23,9 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     op.add_column(
         "iterations",
-        sa.Column("neighbor_chunk_count", sa.Integer(), server_default="0", nullable=False),
+        sa.Column(
+            "neighbor_chunk_count", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
     )
 
 
