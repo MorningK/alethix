@@ -456,7 +456,7 @@ QDRANT_COLLECTION=document_chunks_bgem3       # 必须换一个新 Collection
 | `AGENT_SCORE_THRESHOLD` | 检索分数阈值，低于此值判定 `low_relevance` | `0.35` | [AG-2.4](./03-agent-design.md#5-终止策略与-stop_reason) |
 | `AGENT_MAX_EVIDENCE_PER_ROUND` | 每轮送入 LLM 的最大证据条数 | `12` | [AG-1.16](./03-agent-design.md#64-token-预算与上下文裁剪) |
 | `AGENT_MAX_CHUNK_CHARS` | 单条证据送入 LLM 的最大字符数 | `1500` | [AG-1.17](./03-agent-design.md#64-token-预算与上下文裁剪) |
-| `CITATION_QUOTE_CHARS` | 用户可见引用摘录的最大字符数，不影响送入 LLM 的证据上下文 | `300` | [FE-CHAT-5](./07-frontend.md#准时交付) |
+| `CITATION_QUOTE_CHARS` | 用户可见引用摘录的最大字符数，不影响送入 LLM 的证据上下文 | `300` | [FE-CHAT-5（第 4.4 节）](./07-frontend.md) |
 | `AGENT_TOKEN_BUDGET` | 单次 `agent_run` 的 Token 预算 | `60000` | [AG-2.5](./03-agent-design.md#5-终止策略与-stop_reason) |
 | `AGENT_TIMEOUT_SECONDS` | 单次 `agent_run` 总耗时上限 | `120` | [AG-2.6](./03-agent-design.md#5-终止策略与-stop_reason) |
 | `AGENT_NO_NEW_EVIDENCE_ROUNDS` | 连续无新增证据的轮次阈值 | `1` | [AG-2.3](./03-agent-design.md#5-终止策略与-stop_reason) |
