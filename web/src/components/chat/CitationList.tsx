@@ -10,14 +10,9 @@ interface CitationListProps {
   defaultOpen?: boolean;
 }
 
-interface ActiveCitation {
-  citation: Citation;
-  index: number;
-}
-
 /** 引用区：元数据保持纯文本，原文摘录用 XMarkdown 紧凑渲染。 */
 export function CitationList({ citations, defaultOpen = false }: CitationListProps) {
-  const [active, setActive] = useState<ActiveCitation | null>(null);
+  const [activeChunkId, setActiveChunkId] = useState<string | null>(null);
 
   if (citations.length === 0) {
     return (
@@ -28,6 +23,11 @@ export function CitationList({ citations, defaultOpen = false }: CitationListPro
       />
     );
   }
+
+  const activeIndex = activeChunkId
+    ? citations.findIndex((item) => item.chunk_id === activeChunkId)
+    : -1;
+  const active = activeIndex >= 0 ? citations[activeIndex] : null;
 
   return (
     <>
@@ -64,7 +64,7 @@ export function CitationList({ citations, defaultOpen = false }: CitationListPro
                         type="link"
                         size="small"
                         className="paper-citation-detail-link"
-                        onClick={() => setActive({ citation, index })}
+                        onClick={() => setActiveChunkId(citation.chunk_id)}
                       >
                         查看完整切片
                       </Button>
@@ -86,10 +86,10 @@ export function CitationList({ citations, defaultOpen = false }: CitationListPro
         ]}
       />
       <CitationDetailModal
-        citation={active?.citation ?? null}
-        citationIndex={active?.index ?? -1}
-        open={Boolean(active)}
-        onClose={() => setActive(null)}
+        citation={active}
+        citationIndex={activeIndex}
+        open={active !== null}
+        onClose={() => setActiveChunkId(null)}
       />
     </>
   );
