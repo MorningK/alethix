@@ -271,6 +271,20 @@
   cursor: pointer;
 }
 
+.paper-chat-panel .paper-chat-bubble-select {
+  border: 0;
+  background: transparent;
+  color: var(--color-brand);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+
+.paper-chat-panel .paper-chat-bubble-select:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
 .paper-chat-panel .paper-chat-bubble--selected .ant-bubble-body {
   border-color: var(--color-brand-light);
   background: var(--color-surface-warm);

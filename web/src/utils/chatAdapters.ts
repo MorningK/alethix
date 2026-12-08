@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import type { Citation } from '@/types/document';
 import type { Confidence, IterationRecord, StopReason } from '@/types/ask';
 import type { Message } from '@/types/session';
@@ -31,6 +31,7 @@ export interface ChatBubbleItem {
   status: ChatMessageStatus;
   content: ChatBubbleContent;
   loading?: boolean;
+  header?: ReactNode;
   footer?: ReactNode;
   className?: string;
   onClick?: () => void;
@@ -121,16 +122,33 @@ export function toBubbleItems(params: {
   const items: ChatBubbleItem[] = history.map((message) => {
     const runId = message.agent_run_id;
     const hasResearch = Boolean(runId && message.iterations?.length);
+    const selectableRunId = hasResearch && runId ? runId : null;
     return {
       key: `history-${message.message_id}`,
       role: message.role === 'user' ? 'user' : 'ai',
       placement: message.role === 'user' ? 'end' : 'start',
       status: 'success',
       content: { text: message.content, answer: messageToAnswer(message) },
-      className: hasResearch
-        ? `paper-chat-bubble--selectable${runId === selectedRunId ? ' paper-chat-bubble--selected' : ''}`
+      className: selectableRunId
+        ? `paper-chat-bubble--selectable${selectableRunId === selectedRunId ? ' paper-chat-bubble--selected' : ''}`
         : undefined,
-      onClick: hasResearch && runId ? () => onSelectRun?.(runId) : undefined,
+      header: selectableRunId
+        ? createElement(
+            'button',
+            {
+              type: 'button',
+              className: 'paper-chat-bubble-select',
+              'aria-pressed': selectableRunId === selectedRunId,
+              'aria-label': '查看该回答的调研过程',
+              onClick: (event) => {
+                event.stopPropagation();
+                onSelectRun?.(selectableRunId);
+              },
+            },
+            '查看调研过程',
+          )
+        : undefined,
+      onClick: selectableRunId ? () => onSelectRun?.(selectableRunId) : undefined,
     };
   });
 
