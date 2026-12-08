@@ -66,6 +66,21 @@ class Citation(BaseModel):
     score: float | None = None
 
 
+class ChunkDetailResponse(BaseModel):
+    """API-11：完整切片详情（按需查看引用原文）。"""
+
+    document_id: str
+    chunk_id: str
+    chunk_index: int
+    filename: str
+    content: str
+    content_length: int | None = None
+    token_count: int | None = None
+    page: int | None = None
+    section: str | None = None
+    created_at: datetime | None = None
+
+
 class DeleteDocumentResponse(BaseModel):
     """API-5 响应。"""
 

@@ -425,6 +425,55 @@
   min-width: 100%;
 }
 
+.paper-citation-detail-link.ant-btn {
+  height: auto;
+  margin-left: auto;
+  padding: 0;
+  font-size: 12px;
+}
+
+.paper-citation-modal .ant-modal-body {
+  overscroll-behavior: contain;
+}
+
+.paper-citation-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.paper-citation-quote--detail {
+  overflow: visible;
+}
+
+.paper-citation-quote--detail .citation-markdown p {
+  margin-bottom: 8px;
+}
+
+.paper-citation-table-scroll .paper-citation-quote--detail table {
+  display: table;
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+
+.paper-citation-table-scroll .paper-citation-quote--detail th,
+.paper-citation-table-scroll .paper-citation-quote--detail td {
+  border: 1px solid var(--color-paper-line);
+  padding: 6px 10px;
+  line-height: 1.6;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.paper-citation-table-scroll .paper-citation-quote--detail th {
+  background: var(--color-surface-muted);
+  color: var(--color-brand-dark);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .paper-research-chain .ant-thought-chain-item {
   border-radius: 10px;
 }

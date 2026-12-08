@@ -100,7 +100,7 @@ def test_citations_filter_hallucinated_chunk_ids_and_trim_quote():
         hits,
         {DOC_ID: "2026_ai_report.pdf"},
         [CHUNK_ID, "ffffffff-ffff-ffff-ffff-ffffffffffff"],
-        settings=Settings(agent_max_chunk_chars=1500),
+        settings=Settings(_env_file=None, agent_max_chunk_chars=1500, citation_quote_chars=300),
     )
     assert filtered == 1
     assert len(citations) == 1

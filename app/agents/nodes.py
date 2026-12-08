@@ -829,8 +829,19 @@ async def final_answer(state: AgentState, config: RunnableConfig) -> dict:
     filtered_count = len(declared) - len(valid_ids)
     metrics["citation_filtered_count"] = filtered_count
 
+    quote_hints = (
+        {item.chunk_id: item.quote for item in payload.citations if item.chunk_id in valid_ids}
+        if payload
+        else {}
+    )
     citations, _ = (
-        deps.build_citations(hits, metrics.get("filename_map") or {}, valid_ids, settings=settings)
+        deps.build_citations(
+            hits,
+            metrics.get("filename_map") or {},
+            valid_ids,
+            settings=settings,
+            quote_hints=quote_hints,
+        )
         if valid_ids
         else ([], filtered_count)
     )

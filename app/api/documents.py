@@ -4,6 +4,7 @@ API-2 POST   /documents/upload                 上传文档
 API-3 GET    /documents/{document_id}/status    处理状态
 API-4 GET    /documents                         文档列表
 API-5 DELETE /documents/{document_id}           删除文档
+API-11 GET  /documents/{document_id}/chunks/{chunk_id}  完整切片详情
 
 契约见 prd/05-api-spec.md §2；对应 FR-1 ~ FR-3。
 """
@@ -33,12 +34,13 @@ from app.db import redis as redis_db
 from app.models.document import Document
 from app.schemas.common import Page
 from app.schemas.document import (
+    ChunkDetailResponse,
     DeleteDocumentResponse,
     DocumentBrief,
     DocumentStatusResponse,
     UploadDocumentResponse,
 )
-from app.services import document_service
+from app.services import chunk_service, document_service
 
 logger = get_logger(__name__)
 
@@ -175,6 +177,36 @@ async def get_document_status(
     return _status_response_from_dict(document_service.task_payload(document))
 
 
+@router.get("/{document_id}/chunks/{chunk_id}", response_model=ChunkDetailResponse)
+async def get_chunk_detail(
+    document_id: str,
+    chunk_id: str,
+    user_id: CurrentUserId = None,  # type: ignore[assignment]
+    db: DbSession = None,  # type: ignore[assignment]
+) -> ChunkDetailResponse:
+    """查询完整切片正文，供引用详情按需加载（API-11）。"""
+    document_id = _ensure_document_id(document_id)
+    chunk_id = _ensure_chunk_id(chunk_id)
+    document = await document_service.get_document(db, document_id, user_id)
+    if document is None:
+        raise ApiError(ERR_DOC_NOT_FOUND, "文档不存在或不属于当前用户", status=404)
+    chunk = await chunk_service.get_chunk_for_user(db, document_id, chunk_id, user_id)
+    if chunk is None:
+        raise ApiError(ERR_DOC_NOT_FOUND, "切片不存在或不属于当前用户", status=404)
+    return ChunkDetailResponse(
+        document_id=str(chunk.document_id),
+        chunk_id=str(chunk.id),
+        chunk_index=chunk.chunk_index,
+        filename=document.filename,
+        content=chunk.content,
+        content_length=chunk.content_length,
+        token_count=chunk.token_count,
+        page=chunk.page,
+        section=chunk.section,
+        created_at=chunk.created_at,
+    )
+
+
 @router.get("", response_model=Page[DocumentBrief])
 async def list_documents(
     user_id: CurrentUserId = None,  # type: ignore[assignment]
@@ -243,8 +275,17 @@ async def delete_document(
 
 def _ensure_document_id(document_id: str) -> str:
     """document_id 必须是合法 UUID；非法格式按不存在处理（4041001），避免 PG 报 500。"""
+    return _ensure_uuid(document_id)
+
+
+def _ensure_chunk_id(chunk_id: str) -> str:
+    """chunk_id 必须是合法 UUID；非法格式按不存在处理（4041001）。"""
+    return _ensure_uuid(chunk_id)
+
+
+def _ensure_uuid(value: str) -> str:
     try:
-        return str(uuid.UUID(document_id))
+        return str(uuid.UUID(value))
     except ValueError:
         raise ApiError(ERR_DOC_NOT_FOUND, "文档不存在或不属于当前用户", status=404) from None
 

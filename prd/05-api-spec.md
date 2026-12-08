@@ -161,6 +161,7 @@
 | [API-3](#api-3-get-documentsdocument_idstatus) | GET | `/documents/{document_id}/status` | 查询文档处理状态 | FR-2 |
 | [API-4](#api-4-get-documents) | GET | `/documents` | 文档列表 | FR-3 |
 | [API-5](#api-5-delete-documentsdocument_id) | DELETE | `/documents/{document_id}` | 删除文档 | FR-3 |
+| [API-11](#api-11-get-documentsdocument_idchunkschunk_id) | GET | `/documents/{document_id}/chunks/{chunk_id}` | 完整切片详情 | FR-9 |
 | [API-6](#api-6-post-ask) | POST | `/ask` | 同步智能问答 | FR-5 ~ FR-11 |
 | [API-7](#api-7-post-askstream) | POST | `/ask/stream` | 流式智能问答（SSE） | FR-9 |
 | [API-8](#api-8-get-sessionssession_idmessages) | GET | `/sessions/{session_id}/messages` | 会话历史 | FR-10 |
@@ -400,6 +401,38 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
 | 级联删除 | 同时删除 `chunks` / `citations` 与 Qdrant Point（AC-1.8） | — |
 
 **错误码**：`4010001`、`4041001`、`4091002`
+
+---
+
+### API-11 GET /documents/{document_id}/chunks/{chunk_id}
+
+按需读取完整切片正文，供引用详情核对原文。用户不可见/越权的文档与切片统一返回 `4041001`。
+
+**请求**
+
+```http
+GET /api/v1/documents/3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d/chunks/b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e
+X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
+```
+
+**响应** `200 OK`
+
+```json
+{
+  "document_id": "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d",
+  "chunk_id": "b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e",
+  "chunk_index": 2,
+  "filename": "报告.pdf",
+  "content": "完整切片正文……",
+  "content_length": 1280,
+  "token_count": 480,
+  "page": 3,
+  "section": "3.2 行业风险",
+  "created_at": "2026-09-04T10:00:00Z"
+}
+```
+
+`content` 为 `chunks.content` 中的纯正文，不透出 `user_id / storage_path` 等内部字段。非法 UUID、切片不存在、文档不存在或越权均返回 `4041001`；缺少 `X-User-Id` 返回 `4010001`。
 
 ---
 

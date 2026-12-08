@@ -8,7 +8,7 @@ from app.services.retrieval_service import RetrievedChunk
 
 
 def test_citation_uses_original_content_and_filters_fake_ids():
-    settings = Settings(_env_file=None, agent_max_chunk_chars=50)
+    settings = Settings(_env_file=None, citation_quote_chars=50)
     hits = [
         RetrievedChunk(
             chunk_id="chunk-1",
@@ -34,6 +34,43 @@ def test_citation_uses_original_content_and_filters_fake_ids():
     assert citations[0].quote.endswith("…")
     assert citations[0].filename == "报告.pdf"
     assert citations[0].page == 3
+
+
+def test_citation_uses_hint_window_when_quote_matches_middle_of_chunk():
+    settings = Settings(_env_file=None, citation_quote_chars=40)
+    content = f"{'开头段落。' * 12}关键结论在中部。{'结尾段落。' * 12}"
+    hits = [RetrievedChunk(chunk_id="chunk-1", document_id="doc-1", content=content, score=0.9)]
+
+    citations, _ = build_citations(
+        hits,
+        {},
+        ["chunk-1"],
+        settings=settings,
+        quote_hints={"chunk-1": "关键结论在中部。"},
+    )
+
+    quote = citations[0].quote
+    assert "关键结论在中部。" in quote
+    assert quote.rstrip("…") in content
+    assert len(quote.rstrip("…")) <= 40
+    assert quote.endswith("…")
+
+
+def test_citation_falls_back_to_head_when_hint_is_not_found():
+    settings = Settings(_env_file=None, citation_quote_chars=40)
+    content = "开头内容。" * 20
+    hits = [RetrievedChunk(chunk_id="chunk-1", document_id="doc-1", content=content, score=0.9)]
+
+    citations, _ = build_citations(
+        hits,
+        {},
+        ["chunk-1"],
+        settings=settings,
+        quote_hints={"chunk-1": "不存在的摘录"},
+    )
+
+    assert citations[0].quote.startswith("开头内容。")
+    assert citations[0].quote.endswith("…")
 
 
 def test_no_declared_ids_falls_back_to_all_hits():

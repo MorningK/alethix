@@ -15,6 +15,10 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.document import Chunk
 from app.services.parser_service import ParsedBlock
 
 # 默认分词器：tiktoken cl100k_base（text-embedding-3-small 所用编码）。
@@ -232,10 +236,24 @@ def _tail_for_overlap(
     return tail
 
 
+async def get_chunk_for_user(
+    session: AsyncSession, document_id: str, chunk_id: str, user_id: str
+) -> Chunk | None:
+    """按 id + document_id + user_id 查询完整切片，越权与不存在均返回 None。"""
+    stmt = select(Chunk).where(
+        Chunk.id == chunk_id,
+        Chunk.document_id == document_id,
+        Chunk.user_id == user_id,
+    )
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
 __all__ = [
     "ChunkDraft",
     "build_embedding_text",
     "count_tokens",
+    "get_chunk_for_user",
     "get_token_counter",
     "split_blocks",
 ]
