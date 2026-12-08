@@ -118,7 +118,7 @@ def test_citations_without_declared_ids_use_all_hits():
     assert len(citations) == 1
 
 
-def test_build_llm_uses_json_mode_and_max_tokens(monkeypatch):
+def test_build_llm_uses_json_mode_and_max_completion_tokens(monkeypatch):
     captured: dict = {}
 
     class FakeChat:
@@ -133,7 +133,7 @@ def test_build_llm_uses_json_mode_and_max_tokens(monkeypatch):
     result = llm_service.build_llm(_settings(), structured=GeneratedAnswer)
 
     assert result == "chain"
-    assert captured["init"]["max_tokens"] == 2000
+    assert captured["init"]["max_completion_tokens"] == 2000
     assert captured["structured"][1] == "json_mode"
 
 
