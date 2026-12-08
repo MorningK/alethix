@@ -34,11 +34,24 @@ export interface ChatBubbleItem {
   footer?: ReactNode;
 }
 
+export type ResearchStepState = 'done' | 'active' | 'pending';
+
+export interface ResearchStep {
+  key: 'queries' | 'retrieved' | 'neighbor' | 'decision' | 'gap';
+  title: string;
+  state: ResearchStepState;
+  queries?: string[];
+  metrics?: string[];
+  decision?: 'continue' | 'answer';
+  reason?: string;
+  missing?: string;
+}
+
 export interface ResearchChainItem {
   key: string;
   title: string;
-  description: ReactNode;
-  content: ReactNode;
+  description: string;
+  steps: ResearchStep[];
   status: ResearchStatus;
   collapsible: boolean;
   blink?: boolean;
@@ -152,24 +165,65 @@ export function toResearchChainItems(
           ? 'error'
           : 'success'
         : 'success';
-    const metrics = [
-      `召回 ${node.retrieved_chunk_count ?? 0} 条`,
-      `新增 ${node.new_chunk_count ?? 0} 条`,
-      ...(node.neighbor_chunk_count ? [`邻居 ${node.neighbor_chunk_count} 条`] : []),
-      `最高分 ${(node.max_score ?? 0).toFixed(2)}`,
-    ].join(' · ');
+
+    const hasRetrieved = node.retrieved_chunk_count !== undefined;
+    const hasDecision = node.decision !== undefined;
+    const waitingState: ResearchStepState = node.loading ? 'active' : 'pending';
+    const neighborChunkCount = node.neighbor_chunk_count ?? 0;
+    const steps: ResearchStep[] = [
+      {
+        key: 'queries',
+        title: '生成查询',
+        state: 'done',
+        queries: node.queries,
+      },
+      {
+        key: 'retrieved',
+        title: '召回证据',
+        state: hasRetrieved ? 'done' : waitingState,
+        metrics: hasRetrieved
+          ? [
+              `召回 ${node.retrieved_chunk_count ?? 0} 条`,
+              `新增 ${node.new_chunk_count ?? 0} 条`,
+              `最高分 ${(node.max_score ?? 0).toFixed(2)}`,
+            ]
+          : undefined,
+      },
+    ];
+
+    if (neighborChunkCount > 0) {
+      steps.push({
+        key: 'neighbor',
+        title: '相邻分片补召',
+        state: hasRetrieved ? 'done' : waitingState,
+        metrics: [`补召 ${neighborChunkCount} 条`],
+      });
+    }
+
+    steps.push({
+      key: 'decision',
+      title: '判定动向',
+      state: hasDecision ? 'done' : hasRetrieved ? waitingState : 'pending',
+      decision: hasDecision ? node.decision : undefined,
+      reason: node.reason,
+      metrics: hasDecision
+        ? [`新发现 ${node.findings_count ?? 0} 项`, `冲突 ${node.conflicts_count ?? 0} 项`]
+        : undefined,
+    });
+
+    const missing = node.missing_information?.trim();
+    steps.push({
+      key: 'gap',
+      title: '信息缺口',
+      state: missing ? 'done' : hasDecision ? 'done' : hasRetrieved ? waitingState : 'pending',
+      missing: missing || (hasDecision ? '未记录额外缺口' : undefined),
+    });
 
     return {
       key: `iter-${node.iteration}`,
       title: `第 ${node.iteration} 轮检索`,
-      description: node.queries.join('；'),
-      content: [
-        metrics,
-        node.reason,
-        node.missing_information ? `信息缺口：${node.missing_information}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      description: node.queries.join('；') || '未生成新查询',
+      steps,
       status,
       collapsible: true,
       blink: node.loading,

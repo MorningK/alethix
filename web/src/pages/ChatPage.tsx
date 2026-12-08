@@ -159,7 +159,9 @@ export function ChatPage() {
     [timelineState.timeline, timelineState.finalAnswer],
   );
 
-  const research = <ResearchChain items={chainItems} />;
+  const research = (
+    <ResearchChain key={timelineState.currentQuestion ?? 'idle'} items={chainItems} />
+  );
   const scopeTags = scopeIds.length ? (
     scopeIds.map((id) => (
       <Tag
