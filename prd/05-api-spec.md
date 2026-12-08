@@ -455,6 +455,8 @@ Content-Type: application/json
       "queries": ["文档中提到的主要风险因素"],
       "retrieved_chunk_count": 10,
       "new_chunk_count": 10,
+      "max_score": 0.82,
+      "neighbor_chunk_count": 2,
       "findings": ["文档第 3 页提到数据合规风险"],
       "conflicts": [],
       "decision": "continue",
@@ -500,7 +502,7 @@ Content-Type: application/json
 }
 ```
 
-`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。
+`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。`iterations[].max_score` 为该轮最高检索分（可选），`iterations[].neighbor_chunk_count` 为相邻分片补召数（可选，默认 `0`），两者供历史调研过程回放复用。
 
 **错误码**
 
@@ -571,6 +573,21 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
       "created_at": "2026-09-04T10:05:18Z",
       "agent_run_id": "c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f",
       "confidence": "medium",
+      "iterations": [
+        {
+          "iteration": 1,
+          "queries": ["文档中提到的主要风险因素"],
+          "retrieved_chunk_count": 10,
+          "new_chunk_count": 10,
+          "max_score": 0.82,
+          "neighbor_chunk_count": 2,
+          "findings": ["文档第 3 页提到数据合规风险"],
+          "conflicts": [],
+          "decision": "continue",
+          "reason": "仅覆盖部分风险，缺少风险等级说明",
+          "missing_information": "缺少风险等级划分与应对措施"
+        }
+      ],
       "citations": [
         {
           "document_id": "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d",
@@ -589,7 +606,7 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
 }
 ```
 
-按时间**正序**返回（AC-3.4）。
+按时间**正序**返回（AC-3.4）。`items[].iterations` 仅 assistant 消息携带，结构复用 API-6 的 `iterations[]`，按 `iteration` 升序，供历史会话回放调研过程；用户消息为空数组。
 
 **错误码**：`4010001`、`4044001`
 

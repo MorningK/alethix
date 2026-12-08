@@ -89,10 +89,14 @@ function ResearchRoundSteps({ steps }: ResearchRoundStepsProps) {
 
 interface ResearchChainProps {
   items: ResearchChainItem[];
+  emptyText?: string;
 }
 
 /** 调研过程：把逐轮事件映射为可折叠的思维链节点，节点内按步骤展示决策过程。 */
-export function ResearchChain({ items }: ResearchChainProps) {
+export function ResearchChain({
+  items,
+  emptyText = '发起提问后，每一轮的查询、召回与判断会在这里逐步呈现。',
+}: ResearchChainProps) {
   const [collapsedKeys, setCollapsedKeys] = useState<string[]>([]);
 
   const keys = items.map((item) => item.key);
@@ -102,14 +106,7 @@ export function ResearchChain({ items }: ResearchChainProps) {
   };
 
   if (items.length === 0) {
-    return (
-      <Alert
-        type="info"
-        showIcon
-        title="调研过程尚未开始"
-        description="发起提问后，每一轮的查询、召回与判断会在这里逐步呈现。"
-      />
-    );
+    return <Alert type="info" showIcon title="调研过程尚未开始" description={emptyText} />;
   }
 
   const chainItems = items.map(({ steps, ...item }) => ({

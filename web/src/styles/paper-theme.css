@@ -267,6 +267,16 @@
   max-width: 100%;
 }
 
+.paper-chat-panel .paper-chat-bubble--selectable {
+  cursor: pointer;
+}
+
+.paper-chat-panel .paper-chat-bubble--selected .ant-bubble-body {
+  border-color: var(--color-brand-light);
+  background: var(--color-surface-warm);
+  box-shadow: inset 3px 0 0 var(--color-brand);
+}
+
 .paper-hero {
   border: 1px solid var(--color-paper-line);
   border-radius: 14px;

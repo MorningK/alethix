@@ -14,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
 from app.models.agent import AgentRun, Answer
 from app.models.agent import Citation as CitationORM
+from app.models.agent import Iteration as IterationORM
 from app.models.base import utcnow
 from app.models.document import Document
 from app.models.session import Message, Session
+from app.schemas.ask import IterationRecord
 from app.schemas.common import Page
 from app.schemas.document import Citation as CitationDTO
 from app.schemas.session import (
@@ -214,6 +216,30 @@ async def list_messages(
         answer_rows = await db.execute(select(Answer).where(Answer.agent_run_id.in_(run_ids)))
         answers_by_run = {str(row.agent_run_id): row for row in answer_rows.scalars().all()}
 
+    iterations_by_run: dict[str, list[IterationRecord]] = {}
+    if run_ids:
+        iteration_rows = await db.execute(
+            select(IterationORM)
+            .where(IterationORM.agent_run_id.in_(run_ids))
+            .order_by(IterationORM.iteration.asc())
+        )
+        for row in iteration_rows.scalars().all():
+            iterations_by_run.setdefault(str(row.agent_run_id), []).append(
+                IterationRecord(
+                    iteration=row.iteration,
+                    queries=list(row.queries or []),
+                    retrieved_chunk_count=row.retrieved_chunk_count,
+                    new_chunk_count=row.new_chunk_count,
+                    max_score=row.max_score,
+                    neighbor_chunk_count=getattr(row, "neighbor_chunk_count", 0) or 0,
+                    findings=list(row.findings or []),
+                    conflicts=list(row.conflicts or []),
+                    decision=row.decision,  # type: ignore[arg-type]
+                    reason=row.reason or "",
+                    missing_information=row.missing_information,
+                )
+            )
+
     answer_ids = [str(row.id) for row in answers_by_run.values()]
     citations_by_answer: dict[str, list[CitationDTO]] = {}
     if answer_ids:
@@ -253,6 +279,9 @@ async def list_messages(
                 citations=citations_by_answer.get(str(answer.id), []) if answer else [],
                 stop_reason=stop_reason,
                 iteration_count=run.iteration_count if run else None,
+                iterations=iterations_by_run.get(str(item.agent_run_id), [])
+                if item.agent_run_id
+                else [],
                 duration_ms=run.duration_ms if run else None,
                 token_used=run.token_used if run else None,
             )

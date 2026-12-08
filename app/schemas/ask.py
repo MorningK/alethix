@@ -41,6 +41,7 @@ class IterationRecord(BaseModel):
     queries: list[str] = Field(default_factory=list)
     retrieved_chunk_count: int = 0
     new_chunk_count: int = 0
+    max_score: float | None = None
     findings: list[str] = Field(default_factory=list)
     conflicts: list[str] = Field(default_factory=list)
     decision: Literal["continue", "answer"]

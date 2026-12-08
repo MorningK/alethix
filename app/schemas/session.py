@@ -9,7 +9,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.schemas.ask import StopReason
+from app.schemas.ask import IterationRecord, StopReason
 from app.schemas.document import Citation
 
 
@@ -57,5 +57,6 @@ class MessageItem(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     stop_reason: StopReason | None = None
     iteration_count: int | None = None
+    iterations: list[IterationRecord] = Field(default_factory=list)
     duration_ms: int | None = None
     token_used: int | None = None

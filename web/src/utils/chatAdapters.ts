@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Citation } from '@/types/document';
-import type { Confidence, StopReason } from '@/types/ask';
+import type { Confidence, IterationRecord, StopReason } from '@/types/ask';
 import type { Message } from '@/types/session';
 import type { TimelineNode } from '@/types/sse';
 import { stopReasonMeta } from './stopReason';
@@ -32,6 +32,8 @@ export interface ChatBubbleItem {
   content: ChatBubbleContent;
   loading?: boolean;
   footer?: ReactNode;
+  className?: string;
+  onClick?: () => void;
 }
 
 export type ResearchStepState = 'done' | 'active' | 'pending';
@@ -103,15 +105,34 @@ export function toBubbleItems(params: {
   finalAnswer: ChatAnswer | null;
   error: string | null;
   aborted: boolean;
+  selectedRunId?: string | null;
+  onSelectRun?: (runId: string) => void;
 }): ChatBubbleItem[] {
-  const { history, currentQuestion, running, finalAnswer, error, aborted } = params;
-  const items: ChatBubbleItem[] = history.map((message) => ({
-    key: `history-${message.message_id}`,
-    role: message.role === 'user' ? 'user' : 'ai',
-    placement: message.role === 'user' ? 'end' : 'start',
-    status: 'success',
-    content: { text: message.content, answer: messageToAnswer(message) },
-  }));
+  const {
+    history,
+    currentQuestion,
+    running,
+    finalAnswer,
+    error,
+    aborted,
+    selectedRunId,
+    onSelectRun,
+  } = params;
+  const items: ChatBubbleItem[] = history.map((message) => {
+    const runId = message.agent_run_id;
+    const hasResearch = Boolean(runId && message.iterations?.length);
+    return {
+      key: `history-${message.message_id}`,
+      role: message.role === 'user' ? 'user' : 'ai',
+      placement: message.role === 'user' ? 'end' : 'start',
+      status: 'success',
+      content: { text: message.content, answer: messageToAnswer(message) },
+      className: hasResearch
+        ? `paper-chat-bubble--selectable${runId === selectedRunId ? ' paper-chat-bubble--selected' : ''}`
+        : undefined,
+      onClick: hasResearch && runId ? () => onSelectRun?.(runId) : undefined,
+    };
+  });
 
   if (currentQuestion) {
     items.push({
@@ -229,4 +250,28 @@ export function toResearchChainItems(
       blink: node.loading,
     };
   });
+}
+
+export function iterationsToTimelineNodes(iterations: IterationRecord[]): TimelineNode[] {
+  return iterations.map((item) => ({
+    iteration: item.iteration,
+    queries: item.queries,
+    retrieved_chunk_count: item.retrieved_chunk_count,
+    new_chunk_count: item.new_chunk_count,
+    max_score: item.max_score ?? undefined,
+    neighbor_chunk_count: item.neighbor_chunk_count ?? 0,
+    findings_count: item.findings.length,
+    conflicts_count: item.conflicts.length,
+    decision: item.decision,
+    reason: item.reason,
+    missing_information: item.missing_information ?? undefined,
+    loading: false,
+  }));
+}
+
+export function toResearchChainItemsFromMessage(message: Message): ResearchChainItem[] {
+  return toResearchChainItems(
+    iterationsToTimelineNodes(message.iterations ?? []),
+    messageToAnswer(message) ?? null,
+  );
 }
