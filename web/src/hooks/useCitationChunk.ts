@@ -20,9 +20,8 @@ export function useCitationChunk({ documentId, chunkId, enabled }: UseCitationCh
   });
 
   const apiError = query.error instanceof ApiError ? query.error : null;
-  const fallback = Boolean(
-    apiError && (apiError.status === 404 || apiError.status === 501 || apiError.code === 'UNKNOWN'),
-  );
+  // 仅业务约定的“切片不可读/接口未实现”才降级；网络、超时、5xx 必须暴露错误与重试。
+  const fallback = Boolean(apiError && (apiError.status === 501 || apiError.code === '4041001'));
   const message = apiError
     ? toUserMessage(apiError.code, apiError.message, apiError.details)
     : null;
