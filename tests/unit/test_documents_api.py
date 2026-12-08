@@ -496,9 +496,16 @@ def test_get_chunk_detail_returns_full_content(client, monkeypatch):
     assert "storage_path" not in body
 
 
-def test_get_chunk_detail_rejects_other_user(client, monkeypatch):
-    """文档归属失败与不存在统一 404，避免资源探测。"""
-    monkeypatch.setattr(chunk_service, "get_chunk_for_user", _async_return(_chunk()))
+def test_get_chunk_detail_rejects_unowned_document(client, monkeypatch):
+    """文档归属失败时短路返回 404，且不查询切片，避免资源探测。"""
+    chunk_calls = []
+
+    async def _chunk_lookup(*args, **kwargs):
+        chunk_calls.append(args)
+        return _chunk()
+
+    monkeypatch.setattr(document_service, "get_document", _async_none)
+    monkeypatch.setattr(chunk_service, "get_chunk_for_user", _chunk_lookup)
 
     resp = client.get(
         f"/api/v1/documents/{DOC_ID}/chunks/{CHUNK_ID}",
@@ -507,6 +514,7 @@ def test_get_chunk_detail_rejects_other_user(client, monkeypatch):
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "4041001"
+    assert chunk_calls == []
 
 
 def test_get_chunk_detail_missing_chunk_returns_404(client, monkeypatch):
