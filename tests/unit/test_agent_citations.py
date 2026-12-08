@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from app.agents.nodes import _build_quote_hints
 from app.core.config import Settings
 from app.services.citation_service import build_citations
 from app.services.retrieval_service import RetrievedChunk
@@ -82,3 +85,16 @@ def test_no_declared_ids_falls_back_to_all_hits():
     citations, filtered = build_citations(hits, {}, [], settings=settings)
     assert [item.chunk_id for item in citations] == ["a", "b"]
     assert filtered == 0
+
+
+def test_quote_hints_keep_first_occurrence():
+    """同一 chunk_id 多次声明时，quote 与去重顺序一致，取首次出现。"""
+    citations = [
+        SimpleNamespace(chunk_id="chunk-1", quote="第一句"),
+        SimpleNamespace(chunk_id="chunk-2", quote="另一句"),
+        SimpleNamespace(chunk_id="chunk-1", quote="第二句"),
+    ]
+
+    hints = _build_quote_hints(citations, ["chunk-1", "chunk-2"])
+
+    assert hints == {"chunk-1": "第一句", "chunk-2": "另一句"}
