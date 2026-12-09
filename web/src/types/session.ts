@@ -1,5 +1,5 @@
 import type { Citation } from './document';
-import type { Confidence, StopReason } from './ask';
+import type { Confidence, IterationRecord, StopReason } from './ask';
 
 /** 会话，对应 DM-4 */
 export interface Session {
@@ -27,6 +27,7 @@ export interface Message {
   citations?: Citation[];
   stop_reason?: StopReason | null;
   iteration_count?: number | null;
+  iterations?: IterationRecord[];
   duration_ms?: number | null;
   token_used?: number | null;
 }

@@ -17,7 +17,7 @@ from app.core.errors import (
 )
 from app.db.postgres import get_session
 from app.main import app
-from app.models.agent import AgentRun
+from app.models.agent import AgentRun, Iteration
 from app.models.session import Session
 from app.schemas.ask import AskRequest, AskResponse
 from app.services import agent_service, ask_service, retrieval_service
@@ -216,6 +216,19 @@ async def test_persist_locks_session_and_sets_first_turn_title():
 
     db = LockedDb()
     generated = SimpleNamespace(findings=[], conflicts=[], reason=None)
+    iteration = SimpleNamespace(
+        iteration=1,
+        queries=[question],
+        retrieved_chunk_count=2,
+        new_chunk_count=1,
+        max_score=0.75,
+        neighbor_chunk_count=2,
+        findings=["风险"],
+        conflicts=[],
+        decision="answer",
+        reason="证据充分",
+        missing_information=None,
+    )
 
     run_id = await ask_service._persist(
         db=db,
@@ -231,6 +244,7 @@ async def test_persist_locks_session_and_sets_first_turn_title():
         citations=[],
         citation_filtered_count=0,
         duration_ms=1,
+        iterations=[iteration],
     )
 
     assert run_id
@@ -239,6 +253,9 @@ async def test_persist_locks_session_and_sets_first_turn_title():
     assert locked.title == question[:20]
     assert locked.message_count == 2
     assert [row.seq for row in db.rows[:2]] == [1, 2]
+    persisted_iteration = next(row for row in db.rows if isinstance(row, Iteration))
+    assert persisted_iteration.max_score == 0.75
+    assert persisted_iteration.neighbor_chunk_count == 2
 
 
 async def test_mark_run_failed_does_not_overwrite_completed_run():

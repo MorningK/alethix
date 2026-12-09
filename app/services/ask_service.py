@@ -335,6 +335,7 @@ async def _persist(
                     retrieved_chunk_count=int(item.retrieved_chunk_count),
                     new_chunk_count=int(item.new_chunk_count),
                     max_score=item.max_score,
+                    neighbor_chunk_count=int(getattr(item, "neighbor_chunk_count", 0) or 0),
                     findings=list(item.findings),
                     conflicts=list(item.conflicts),
                     decision=item.decision,
@@ -352,6 +353,7 @@ async def _persist(
                     retrieved_chunk_count=len(hits),
                     new_chunk_count=len(hits),
                     max_score=max_score,
+                    neighbor_chunk_count=0,
                     findings=list(generated.findings),
                     conflicts=list(generated.conflicts),
                     decision="answer",
@@ -567,6 +569,7 @@ async def run_single_ask(
                         queries=list(item.queries),
                         retrieved_chunk_count=item.retrieved_chunk_count,
                         new_chunk_count=item.new_chunk_count,
+                        max_score=item.max_score,
                         findings=list(item.findings),
                         conflicts=list(item.conflicts),
                         decision=item.decision,  # type: ignore[arg-type]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Sequence
 from dataclasses import asdict
 from time import monotonic
 from typing import Any
@@ -74,6 +75,16 @@ def _dedupe(values: list[str]) -> list[str]:
     return list(
         dict.fromkeys(value for value in values if isinstance(value, str) and value.strip())
     )
+
+
+def _build_quote_hints(citations: Sequence[Any], valid_ids: Sequence[str]) -> dict[str, str]:
+    """与 _dedupe 保持一致：同一 chunk_id 的 quote 以首次出现为准。"""
+    valid = set(valid_ids)
+    hints: dict[str, str] = {}
+    for item in citations:
+        if item.chunk_id in valid:
+            hints.setdefault(item.chunk_id, item.quote)
+    return hints
 
 
 def _reset_round_metrics(metrics: dict[str, Any], state: AgentState) -> None:
@@ -829,8 +840,15 @@ async def final_answer(state: AgentState, config: RunnableConfig) -> dict:
     filtered_count = len(declared) - len(valid_ids)
     metrics["citation_filtered_count"] = filtered_count
 
+    quote_hints = _build_quote_hints(payload.citations, valid_ids) if payload else {}
     citations, _ = (
-        deps.build_citations(hits, metrics.get("filename_map") or {}, valid_ids, settings=settings)
+        deps.build_citations(
+            hits,
+            metrics.get("filename_map") or {},
+            valid_ids,
+            settings=settings,
+            quote_hints=quote_hints,
+        )
         if valid_ids
         else ([], filtered_count)
     )

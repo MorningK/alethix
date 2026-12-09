@@ -14,6 +14,7 @@ from app.api import sessions as sessions_api  # noqa: F401  # 确保路由模块
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
 from app.db.postgres import get_session
 from app.main import app
+from app.schemas.ask import IterationRecord
 from app.schemas.common import Page
 from app.schemas.session import DeleteSessionResponse, MessageItem, SessionResponse, SessionSummary
 from app.services import session_service
@@ -119,6 +120,20 @@ def test_list_messages_returns_paginated_history(client, monkeypatch):
                     agent_run_id="c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f",
                     stop_reason="sufficient",
                     iteration_count=3,
+                    iterations=[
+                        IterationRecord(
+                            iteration=1,
+                            queries=["风险"],
+                            retrieved_chunk_count=2,
+                            new_chunk_count=1,
+                            max_score=0.82,
+                            neighbor_chunk_count=2,
+                            findings=["数据合规风险"],
+                            conflicts=[],
+                            decision="answer",
+                            reason="证据充分",
+                        )
+                    ],
                     duration_ms=4200,
                     token_used=1280,
                 )
@@ -139,6 +154,8 @@ def test_list_messages_returns_paginated_history(client, monkeypatch):
     assert body["items"][0]["message_id"] == "1024"
     assert body["items"][0]["stop_reason"] == "sufficient"
     assert body["items"][0]["iteration_count"] == 3
+    assert body["items"][0]["iterations"][0]["max_score"] == 0.82
+    assert body["items"][0]["iterations"][0]["neighbor_chunk_count"] == 2
     assert body["items"][0]["duration_ms"] == 4200
     assert body["items"][0]["token_used"] == 1280
     assert calls == {

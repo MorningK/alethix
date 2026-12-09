@@ -1,10 +1,11 @@
 """文档接口测试（M1）。
 
-以依赖覆盖 + 打桩覆盖 API-2 ~ API-5 的接口行为：
+以依赖覆盖 + 打桩覆盖 API-2 ~ API-5、API-11 的接口行为：
     - 上传 202 / 命中去重 200 / 校验失败 400 / 超配额 4001005 / 并发冲突回查
     - 状态查询 Redis 快路径 / PG 回退 / 越权 404
     - 列表分页结构
     - 删除 202 / 处理中 409 / 不存在 404
+    - 完整切片详情 200 / 越权与不存在 404 / 非法 UUID 404
 
 不连接真实中间件：会话依赖被覆盖，服务函数与 Redis 操作全部打桩。
 """
@@ -22,12 +23,13 @@ from app.core.errors import ApiError
 from app.db import redis as redis_db
 from app.db.postgres import get_session
 from app.main import app
-from app.models.document import Document
-from app.services import document_service
+from app.models.document import Chunk, Document
+from app.services import chunk_service, document_service
 
 USER_ID = "9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34"
 OTHER_USER = "11111111-2222-3333-4444-555555555555"
 DOC_ID = "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d"
+CHUNK_ID = "b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e"
 HEADERS = {"X-User-Id": USER_ID}
 
 
@@ -65,6 +67,23 @@ def _document(**kwargs) -> Document:
     )
     base.update(kwargs)
     return Document(**base)
+
+
+def _chunk(**kwargs) -> Chunk:
+    base = dict(
+        id=CHUNK_ID,
+        document_id=DOC_ID,
+        user_id=USER_ID,
+        chunk_index=2,
+        content="完整切片正文，包含用户需要核对的原文。",
+        content_length=20,
+        token_count=8,
+        page=3,
+        section="风险分析",
+        created_at=datetime(2026, 10, 23, 10, 1, tzinfo=UTC),
+    )
+    base.update(kwargs)
+    return Chunk(**base)
 
 
 @pytest.fixture
@@ -458,6 +477,74 @@ def test_delete_invalidates_task_cache(client, monkeypatch):
     assert resp.status_code == 202
     assert client.calls["delete_task"] == [DOC_ID]
     assert client.calls["enqueue_purge"] == [DOC_ID]
+
+
+def test_get_chunk_detail_returns_full_content(client, monkeypatch):
+    monkeypatch_attr(client, "get_document", _async_return(_document()))
+    monkeypatch.setattr(chunk_service, "get_chunk_for_user", _async_return(_chunk()))
+
+    resp = client.get(
+        f"/api/v1/documents/{DOC_ID}/chunks/{CHUNK_ID}",
+        headers=HEADERS,
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["chunk_id"] == CHUNK_ID
+    assert body["content"] == "完整切片正文，包含用户需要核对的原文。"
+    assert "user_id" not in body
+    assert "storage_path" not in body
+
+
+def test_get_chunk_detail_rejects_unowned_document(client, monkeypatch):
+    """文档归属失败时短路返回 404，且不查询切片，避免资源探测。"""
+    chunk_calls = []
+
+    async def _chunk_lookup(*args, **kwargs):
+        chunk_calls.append(args)
+        return _chunk()
+
+    monkeypatch.setattr(document_service, "get_document", _async_none)
+    monkeypatch.setattr(chunk_service, "get_chunk_for_user", _chunk_lookup)
+
+    resp = client.get(
+        f"/api/v1/documents/{DOC_ID}/chunks/{CHUNK_ID}",
+        headers=HEADERS,
+    )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "4041001"
+    assert chunk_calls == []
+
+
+def test_get_chunk_detail_missing_chunk_returns_404(client, monkeypatch):
+    monkeypatch_attr(client, "get_document", _async_return(_document()))
+    monkeypatch.setattr(chunk_service, "get_chunk_for_user", _async_none)
+
+    resp = client.get(
+        f"/api/v1/documents/{DOC_ID}/chunks/{CHUNK_ID}",
+        headers=HEADERS,
+    )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "4041001"
+
+
+def test_get_chunk_detail_invalid_uuid_returns_404(client):
+    resp = client.get(
+        f"/api/v1/documents/{DOC_ID}/chunks/not-a-uuid",
+        headers=HEADERS,
+    )
+
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "4041001"
+
+
+def test_get_chunk_detail_requires_user_header(client):
+    resp = client.get(f"/api/v1/documents/{DOC_ID}/chunks/{CHUNK_ID}")
+
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "4010001"
 
 
 # ---------------- 工具 ----------------

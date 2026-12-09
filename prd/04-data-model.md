@@ -379,6 +379,7 @@ CREATE TABLE iterations (
     retrieved_chunk_count INT NOT NULL DEFAULT 0,
     new_chunk_count       INT NOT NULL DEFAULT 0,               -- 相对历史的新增切片数
     max_score             REAL,                                 -- 本轮最高检索分
+    neighbor_chunk_count  INT NOT NULL DEFAULT 0,                -- 相邻分片补召数
     findings              JSONB NOT NULL DEFAULT '[]'::jsonb,
     conflicts             JSONB NOT NULL DEFAULT '[]'::jsonb,
     decision              TEXT NOT NULL CHECK (decision IN ('continue','answer')),

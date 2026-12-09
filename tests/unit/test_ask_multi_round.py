@@ -126,6 +126,7 @@ async def test_run_single_ask_returns_multi_round_result(patched):
     assert response.token_used == 12
     assert response.citations[0].chunk_id == "chunk-1"
     assert response.iterations[0].neighbor_chunk_count == 2
+    assert response.iterations[0].max_score == 0.8
     assert calls["max_iterations"] == 3
 
 

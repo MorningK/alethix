@@ -161,6 +161,7 @@
 | [API-3](#api-3-get-documentsdocument_idstatus) | GET | `/documents/{document_id}/status` | 查询文档处理状态 | FR-2 |
 | [API-4](#api-4-get-documents) | GET | `/documents` | 文档列表 | FR-3 |
 | [API-5](#api-5-delete-documentsdocument_id) | DELETE | `/documents/{document_id}` | 删除文档 | FR-3 |
+| [API-11](#api-11-get-documentsdocument_idchunkschunk_id) | GET | `/documents/{document_id}/chunks/{chunk_id}` | 完整切片详情 | FR-9 |
 | [API-6](#api-6-post-ask) | POST | `/ask` | 同步智能问答 | FR-5 ~ FR-11 |
 | [API-7](#api-7-post-askstream) | POST | `/ask/stream` | 流式智能问答（SSE） | FR-9 |
 | [API-8](#api-8-get-sessionssession_idmessages) | GET | `/sessions/{session_id}/messages` | 会话历史 | FR-10 |
@@ -403,6 +404,38 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
 
 ---
 
+### API-11 GET /documents/{document_id}/chunks/{chunk_id}
+
+按需读取完整切片正文，供引用详情核对原文。用户不可见/越权的文档与切片统一返回 `4041001`。
+
+**请求**
+
+```http
+GET /api/v1/documents/3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d/chunks/b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e
+X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
+```
+
+**响应** `200 OK`
+
+```json
+{
+  "document_id": "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d",
+  "chunk_id": "b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e",
+  "chunk_index": 2,
+  "filename": "报告.pdf",
+  "content": "完整切片正文……",
+  "content_length": 1280,
+  "token_count": 480,
+  "page": 3,
+  "section": "3.2 行业风险",
+  "created_at": "2026-09-04T10:00:00Z"
+}
+```
+
+`content` 为 `chunks.content` 中的纯正文，不透出 `user_id / storage_path` 等内部字段。非法 UUID、切片不存在、文档不存在或越权均返回 `4041001`；缺少 `X-User-Id` 返回 `4010001`。
+
+---
+
 ### API-6 POST /ask
 
 同步智能问答。返回完整答案与调研轨迹。
@@ -455,6 +488,8 @@ Content-Type: application/json
       "queries": ["文档中提到的主要风险因素"],
       "retrieved_chunk_count": 10,
       "new_chunk_count": 10,
+      "max_score": 0.82,
+      "neighbor_chunk_count": 2,
       "findings": ["文档第 3 页提到数据合规风险"],
       "conflicts": [],
       "decision": "continue",
@@ -500,7 +535,7 @@ Content-Type: application/json
 }
 ```
 
-`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。
+`iterations[].retrieval_duration_ms` 为可选字段，单位毫秒，默认 `0`，表示该轮检索阶段耗时；旧客户端可忽略该字段，M5 评测 runner 用它计算单轮检索 P95。`iterations[].max_score` 为该轮最高检索分（可选），`iterations[].neighbor_chunk_count` 为相邻分片补召数（可选，默认 `0`），两者供历史调研过程回放复用。
 
 **错误码**
 
@@ -571,6 +606,21 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
       "created_at": "2026-09-04T10:05:18Z",
       "agent_run_id": "c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f",
       "confidence": "medium",
+      "iterations": [
+        {
+          "iteration": 1,
+          "queries": ["文档中提到的主要风险因素"],
+          "retrieved_chunk_count": 10,
+          "new_chunk_count": 10,
+          "max_score": 0.82,
+          "neighbor_chunk_count": 2,
+          "findings": ["文档第 3 页提到数据合规风险"],
+          "conflicts": [],
+          "decision": "continue",
+          "reason": "仅覆盖部分风险，缺少风险等级说明",
+          "missing_information": "缺少风险等级划分与应对措施"
+        }
+      ],
       "citations": [
         {
           "document_id": "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d",
@@ -589,7 +639,7 @@ X-User-Id: 9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34
 }
 ```
 
-按时间**正序**返回（AC-3.4）。
+按时间**正序**返回（AC-3.4）。`items[].iterations` 仅 assistant 消息携带，结构复用 API-6 的 `iterations[]`，按 `iteration` 升序，供历史会话回放调研过程；用户消息为空数组。
 
 **错误码**：`4010001`、`4044001`
 

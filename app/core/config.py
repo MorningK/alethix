@@ -12,6 +12,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -76,6 +77,7 @@ class Settings(BaseSettings):
     agent_score_threshold: float = 0.35
     agent_max_evidence_per_round: int = 12
     agent_max_chunk_chars: int = 1500
+    citation_quote_chars: int = Field(default=300, ge=1)
     agent_token_budget: int = 60000
     agent_timeout_seconds: int = 120
     agent_no_new_evidence_rounds: int = 1

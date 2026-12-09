@@ -58,3 +58,17 @@ export interface Citation {
   quote: string;
   score?: number;
 }
+
+/** API-11：完整切片详情，按需加载用于核对引用原文。 */
+export interface CitationChunkDetail {
+  document_id: string;
+  chunk_id: string;
+  chunk_index: number;
+  filename: string;
+  content: string;
+  content_length?: number | null;
+  token_count?: number | null;
+  page?: number | null;
+  section?: string | null;
+  created_at?: string | null;
+}

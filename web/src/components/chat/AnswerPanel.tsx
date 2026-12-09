@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Alert, Tag, Typography } from 'antd';
 import { XMarkdown } from '@ant-design/x-markdown';
+import type { MarkedExtension } from 'marked';
 import { CitationDetailModal } from './CitationDetailModal';
 import { CitationRef } from './CitationRef';
 import type { ChatAnswer } from '@/utils/chatAdapters';
-import { createCitationMarkdownExtension } from '@/utils/citationMarkdown';
+import { createCitationMarkdownExtension, SAFE_HTML_BREAK_CONFIG } from '@/utils/citationMarkdown';
 import { formatDurationAsMinutesSeconds, formatTokenCount } from '@/utils/format';
 import { CONFIDENCE_COLOR, CONFIDENCE_LABEL, stopReasonMeta } from '@/utils/stopReason';
 
@@ -18,22 +19,34 @@ const DOMPURIFY_CONFIG = { ADD_TAGS: ['citation-ref'], ADD_ATTR: ['citation-inde
 /** 最终答案内容：Markdown 正文 + 置信度与终止原因。 */
 export function AnswerPanel({ answer }: AnswerPanelProps) {
   const meta = stopReasonMeta(answer.stop_reason);
-  const [activeCitationIndex, setActiveCitationIndex] = useState<number | null>(null);
+  const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
 
-  const citationExtension = useMemo(
-    () => createCitationMarkdownExtension(answer.citations),
-    [answer.citations],
-  );
+  const citationExtension = useMemo(() => {
+    const citation = createCitationMarkdownExtension(answer.citations);
+    return {
+      ...citation,
+      ...SAFE_HTML_BREAK_CONFIG,
+      renderer: {
+        ...citation.renderer,
+        ...SAFE_HTML_BREAK_CONFIG.renderer,
+      },
+    } as MarkedExtension;
+  }, [answer.citations]);
   const markdownComponentsProps = useMemo(
     () => ({
       'citation-ref': {
-        onOpen: (citationIndex: number) => setActiveCitationIndex(citationIndex),
+        onOpen: (citationIndex: number) => {
+          const citation = answer.citations[citationIndex];
+          if (citation) setActiveCitationId(citation.chunk_id);
+        },
       },
     }),
-    [],
+    [answer.citations],
   );
-  const activeCitation =
-    activeCitationIndex !== null ? (answer.citations[activeCitationIndex] ?? null) : null;
+  const activeCitation = activeCitationId
+    ? (answer.citations.find((item) => item.chunk_id === activeCitationId) ?? null)
+    : null;
+  const activeCitationIndex = activeCitation ? answer.citations.indexOf(activeCitation) : -1;
 
   return (
     <div className="paper-answer flex flex-col gap-3">
@@ -74,9 +87,9 @@ export function AnswerPanel({ answer }: AnswerPanelProps) {
 
       <CitationDetailModal
         citation={activeCitation}
-        citationIndex={activeCitationIndex ?? -1}
-        open={activeCitationIndex !== null}
-        onClose={() => setActiveCitationIndex(null)}
+        citationIndex={activeCitationIndex}
+        open={activeCitation !== null}
+        onClose={() => setActiveCitationId(null)}
       />
     </div>
   );

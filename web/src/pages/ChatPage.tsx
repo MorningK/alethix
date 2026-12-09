@@ -12,8 +12,13 @@ import { SessionRail } from '@/components/session/SessionRail';
 import { useAskStream } from '@/hooks/useAskStream';
 import { useSessionMessages } from '@/hooks/useSession';
 import { useAppStore } from '@/store/useAppStore';
+import type { Message } from '@/types/session';
 import type { FinalAnswerEvent } from '@/types/sse';
-import { toBubbleItems, toResearchChainItems } from '@/utils/chatAdapters';
+import {
+  toBubbleItems,
+  toResearchChainItems,
+  toResearchChainItemsFromMessage,
+} from '@/utils/chatAdapters';
 
 /** Ant Design X 问答调研页：会话侧栏 + 对话区 + 可收起的调研过程。 */
 export function ChatPage() {
@@ -31,6 +36,8 @@ export function ChatPage() {
     ids: [],
   });
   const [researchOpen, setResearchOpen] = useState(false);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [hiddenScopeCount, setHiddenScopeCount] = useState(0);
@@ -64,6 +71,8 @@ export function ChatPage() {
     lastSessionRef.current = activeSessionId;
     if (previousSessionId !== undefined && previousSessionId !== activeSessionId) {
       reset();
+      setSelectedRunId(null);
+      setSelectedMessage(null);
     }
   }, [activeSessionId, reset]);
 
@@ -121,6 +130,8 @@ export function ChatPage() {
   const handleSubmit = (question: string) => {
     if (!activeSessionId) return;
     setValue('');
+    setSelectedRunId(null);
+    setSelectedMessage(null);
     turnRef.current += 1;
     const turn = turnRef.current;
     start(
@@ -134,6 +145,35 @@ export function ChatPage() {
     );
   };
 
+  const historyChain = useMemo(() => {
+    const runs = history.items.filter(
+      (item) => item.role === 'assistant' && item.agent_run_id && item.iterations?.length,
+    );
+    const selectedFromPage = selectedRunId
+      ? runs.find((item) => item.agent_run_id === selectedRunId)
+      : undefined;
+    // 分页切换后旧消息可能不在当前页；用选中时的快照兜底，避免静默改选其他 run。
+    const selectedSnapshot =
+      selectedRunId && selectedMessage?.agent_run_id === selectedRunId
+        ? selectedMessage
+        : undefined;
+    const target = selectedFromPage ?? selectedSnapshot ?? runs[runs.length - 1];
+    return {
+      runId: target?.agent_run_id ?? null,
+      items: target ? toResearchChainItemsFromMessage(target) : [],
+      emptyText: target
+        ? '该回答未记录调研过程'
+        : '该会话暂无可回放的调研过程；发起提问后可在此查看。',
+    };
+  }, [history.items, selectedRunId, selectedMessage]);
+
+  const isLiveResearch =
+    timelineState.running ||
+    (Boolean(timelineState.currentQuestion) && !timelineState.error && !timelineState.aborted);
+  // 显式选中历史 run 时，始终覆盖 live 视图；避免终态或历史刷新失败后无法回放。
+  const showHistoryChain = !isLiveResearch || Boolean(selectedRunId);
+  const displayedRunId = showHistoryChain ? historyChain.runId : null;
+
   const bubbleItems = useMemo(
     () =>
       toBubbleItems({
@@ -143,6 +183,11 @@ export function ChatPage() {
         finalAnswer: timelineState.finalAnswer,
         error: timelineState.error,
         aborted: timelineState.aborted,
+        selectedRunId: displayedRunId,
+        onSelectRun: (runId, message) => {
+          setSelectedRunId(runId);
+          setSelectedMessage(message);
+        },
       }),
     [
       history.items,
@@ -151,15 +196,26 @@ export function ChatPage() {
       timelineState.finalAnswer,
       timelineState.error,
       timelineState.aborted,
+      displayedRunId,
     ],
   );
 
-  const chainItems = useMemo(
+  const liveChainItems = useMemo(
     () => toResearchChainItems(timelineState.timeline, timelineState.finalAnswer),
     [timelineState.timeline, timelineState.finalAnswer],
   );
+  const chainItems = showHistoryChain ? historyChain.items : liveChainItems;
+  const chainKey = showHistoryChain
+    ? `history-${historyChain.runId ?? 'empty'}`
+    : `live-${timelineState.currentQuestion ?? 'running'}`;
 
-  const research = <ResearchChain items={chainItems} />;
+  const research = (
+    <ResearchChain
+      key={chainKey}
+      items={chainItems}
+      emptyText={showHistoryChain ? historyChain.emptyText : undefined}
+    />
+  );
   const scopeTags = scopeIds.length ? (
     scopeIds.map((id) => (
       <Tag

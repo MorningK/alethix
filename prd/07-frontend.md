@@ -98,7 +98,7 @@
 | FE-SSE-1 | 解析时**忽略**以 `:` 开头的注释行（`: ping` 心跳，每 15 秒一条），不得当作事件 | [SSE-2](./05-api-spec.md#44-传输约定) |
 | FE-SSE-2 | 断线重连时携带 `Last-Event-ID` 请求头；服务端保留最近 100 个事件用于重放 | [SSE-1](./05-api-spec.md#44-传输约定) |
 | FE-SSE-3 | 组件卸载、切换会话、用户点「停止」时必须 `abort()`，通知服务端取消图执行 | [SSE-4](./05-api-spec.md#44-传输约定) |
-| FE-SSE-4 | 事件载荷**不含**原文全文（后端已裁剪），前端不得假设能拿到 chunk 正文 | [SSE-5](./05-api-spec.md#44-传输约定) |
+| FE-SSE-4 | 事件载荷仅含裁剪后的引用摘录；前端不得假设能拿到 chunk 正文，需查看完整原文时调用 [API-11](./05-api-spec.md#api-11-get-documentsdocument_idchunkschunk_id) 按需加载 | [SSE-5](./05-api-spec.md#44-传输约定) |
 
 ### 2.4 Tailwind v4 的配置差异
 

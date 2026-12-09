@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import pytest
+from pydantic import ValidationError
+
 from app.core.config import Settings
 
 # 用例必须与真实 .env 隔离：否则开发者本地配置（如启用本地 TEI）
@@ -47,3 +50,10 @@ def test_extensions_parsing():
     s = Settings(doc_allowed_extensions="pdf, MD , txt ", **NO_ENV_FILE)
     assert s.allowed_extensions == ["pdf", "md", "txt"]
     assert s.max_file_size_bytes == 50 * 1024 * 1024
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_citation_quote_chars_rejects_non_positive(value):
+    """引用摘录长度必须为正，避免整段正文绕过截断上限。"""
+    with pytest.raises(ValidationError):
+        Settings(citation_quote_chars=value, **NO_ENV_FILE)

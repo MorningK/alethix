@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
-from app.services.chunk_service import count_tokens, split_blocks
+import asyncio
+
+from app.services.chunk_service import count_tokens, get_chunk_for_user, split_blocks
 from app.services.parser_service import ParsedBlock
 
 
@@ -108,3 +110,38 @@ def test_count_tokens_returns_int():
     result = count_tokens("你好，世界。hello world")
     assert isinstance(result, int)
     assert result >= 0
+
+
+def test_get_chunk_for_user_filters_by_document_and_user():
+    """API-11 的切片级越权边界：SQL 必须同时约束 id / document_id / user_id。"""
+    document_id = "3a71b0c2-5e6f-4a8b-9c1d-2e3f4a5b6c7d"
+    chunk_id = "b1e2d3c4-5f6a-7b8c-9d0e-1f2a3b4c5d6e"
+    user_id = "9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34"
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class _RecordingSession:
+        def __init__(self) -> None:
+            self.statements: list = []
+
+        async def execute(self, stmt):
+            self.statements.append(stmt)
+            return _Result()
+
+    session = _RecordingSession()
+    result = asyncio.run(get_chunk_for_user(session, document_id, chunk_id, user_id))
+
+    assert result is None
+    assert len(session.statements) == 1
+    where = session.statements[0].whereclause
+    assert where is not None
+    clauses = list(where.clauses) if hasattr(where, "clauses") else [where]
+    assert len(clauses) == 3
+    predicates = {clause.left.name: clause.right.value for clause in clauses}
+    assert predicates == {
+        "id": chunk_id,
+        "document_id": document_id,
+        "user_id": user_id,
+    }

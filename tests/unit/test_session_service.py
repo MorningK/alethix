@@ -10,6 +10,7 @@ import pytest
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
 from app.models.agent import AgentRun, Answer
 from app.models.agent import Citation as CitationORM
+from app.models.agent import Iteration as IterationORM
 from app.models.session import Message, Session
 from app.schemas.session import SessionCreateRequest
 from app.services import session_service
@@ -53,7 +54,7 @@ def test_21st_distinct_document_is_rejected_immediately():
 
 
 class FakeDb:
-    """按查询顺序返回归属、总数、消息、答案与引用结果。"""
+    """按查询顺序返回归属、总数、消息、运行、答案、迭代与引用结果。"""
 
     def __init__(self, results: list[SimpleNamespace]) -> None:
         self.results = list(results)
@@ -125,6 +126,21 @@ async def test_list_messages_assembles_citations_in_order():
         quote="数据合规风险",
         ordinal=1,
     )
+    iteration = IterationORM(
+        id=1,
+        agent_run_id=run_id,
+        iteration=1,
+        queries=["主要风险有哪些？"],
+        retrieved_chunk_count=4,
+        new_chunk_count=3,
+        max_score=0.82,
+        neighbor_chunk_count=2,
+        findings=["数据合规风险"],
+        conflicts=["等级不一致"],
+        decision="answer",
+        reason="证据已覆盖",
+        missing_information=None,
+    )
     db = FakeDb(
         [
             _result(scalar=SESSION_ID),
@@ -132,6 +148,7 @@ async def test_list_messages_assembles_citations_in_order():
             _result(rows=[message]),
             _result(rows=[agent_run]),
             _result(rows=[answer]),
+            _result(rows=[iteration]),
             _result(rows=[citation]),
         ]
     )
@@ -145,6 +162,12 @@ async def test_list_messages_assembles_citations_in_order():
     assert page.items[0].citations[0].quote == "数据合规风险"
     assert page.items[0].stop_reason == "no_new_evidence"
     assert page.items[0].iteration_count == 3
+    assert page.items[0].iterations[0].max_score == 0.82
+    assert page.items[0].iterations[0].neighbor_chunk_count == 2
+    assert page.items[0].iterations[0].decision == "answer"
+    assert page.items[0].iterations[0].reason == "证据已覆盖"
+    assert page.items[0].iterations[0].findings == ["数据合规风险"]
+    assert page.items[0].iterations[0].conflicts == ["等级不一致"]
     assert page.items[0].duration_ms == 4200
     assert page.items[0].token_used == 1280
 
@@ -188,6 +211,7 @@ async def test_list_messages_falls_back_to_answer_stop_reason():
             _result(rows=[message]),
             _result(rows=[agent_run]),
             _result(rows=[answer]),
+            _result(rows=[]),
             _result(rows=[]),
         ]
     )
