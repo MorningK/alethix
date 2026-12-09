@@ -33,7 +33,7 @@ export function useAskStream() {
     generationRef.current += 1;
     controllerRef.current?.abort();
     controllerRef.current = null;
-    setState((prev) => ({ ...prev, running: false, aborted: true, currentQuestion: null }));
+    setState((prev) => ({ ...prev, running: false, aborted: true }));
   }, []);
 
   const start = useCallback((payload: AskRequest, onFinal?: (event: FinalAnswerEvent) => void) => {
@@ -56,12 +56,7 @@ export function useAskStream() {
         if (eventId) lastEventIdRef.current = eventId;
 
         if (event.type === 'error') {
-          setState((prev) => ({
-            ...prev,
-            running: false,
-            error: event.message,
-            currentQuestion: null,
-          }));
+          setState((prev) => ({ ...prev, running: false, error: event.message }));
           return;
         }
 
@@ -119,24 +114,15 @@ export function useAskStream() {
       },
       onError: (message) => {
         if (generation !== generationRef.current) return;
-        setState((prev) => ({
-          ...prev,
-          running: false,
-          error: message,
-          currentQuestion: null,
-        }));
+        setState((prev) => ({ ...prev, running: false, error: message }));
       },
       onClose: () => {
         if (generation !== generationRef.current) return;
-        setState((prev) => {
-          const aborted = prev.running && !prev.finalAnswer && !prev.error;
-          return {
-            ...prev,
-            running: false,
-            aborted,
-            currentQuestion: aborted ? null : prev.currentQuestion,
-          };
-        });
+        setState((prev) => ({
+          ...prev,
+          running: false,
+          aborted: prev.running && !prev.finalAnswer && !prev.error,
+        }));
       },
     });
   }, []);
