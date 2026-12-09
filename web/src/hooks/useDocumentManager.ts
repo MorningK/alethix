@@ -181,11 +181,7 @@ export function useDocumentManager() {
   });
 
   const askMutation = useMutation({
-    mutationFn: (ids: string[]) =>
-      createSession({
-        title: ids.length ? `基于 ${ids.length} 篇文档的问答` : '全部文档问答',
-        default_document_ids: ids,
-      }),
+    mutationFn: (ids: string[]) => createSession({ default_document_ids: ids }),
     onSuccess: (session) => {
       setCurrentSession(session);
       setSelectedDocIds(selectedDocIds);

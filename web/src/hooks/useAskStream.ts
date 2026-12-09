@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { askStream } from '@/api/sse';
 import type { AskRequest } from '@/types/ask';
-import type { FinalAnswerEvent, ResearchEvent, TimelineNode } from '@/types/sse';
+import type {
+  FinalAnswerEvent,
+  ResearchEvent,
+  SessionTitleEvent,
+  StartedEvent,
+  TimelineNode,
+} from '@/types/sse';
 
 interface StreamState {
   timeline: TimelineNode[];
@@ -10,6 +16,12 @@ interface StreamState {
   finalAnswer: FinalAnswerEvent | null;
   currentQuestion: string | null;
   aborted: boolean;
+}
+
+interface AskStreamCallbacks {
+  onStarted?: (event: StartedEvent) => void;
+  onFinal?: (event: FinalAnswerEvent) => void;
+  onTitle?: (event: SessionTitleEvent) => void;
 }
 
 /**
@@ -36,7 +48,7 @@ export function useAskStream() {
     setState((prev) => ({ ...prev, running: false, aborted: true }));
   }, []);
 
-  const start = useCallback((payload: AskRequest, onFinal?: (event: FinalAnswerEvent) => void) => {
+  const start = useCallback((payload: AskRequest, callbacks: AskStreamCallbacks = {}) => {
     generationRef.current += 1;
     const generation = generationRef.current;
     controllerRef.current?.abort();
@@ -54,6 +66,16 @@ export function useAskStream() {
       onEvent: (event: ResearchEvent, eventId?: number) => {
         if (generation !== generationRef.current) return;
         if (eventId) lastEventIdRef.current = eventId;
+
+        if (event.type === 'started') {
+          callbacks.onStarted?.(event);
+          return;
+        }
+
+        if (event.type === 'session_title') {
+          callbacks.onTitle?.(event);
+          return;
+        }
 
         if (event.type === 'error') {
           setState((prev) => ({ ...prev, running: false, error: event.message }));
@@ -109,7 +131,7 @@ export function useAskStream() {
             finalAnswer: event,
             timeline: prev.timeline.map((node) => ({ ...node, loading: false })),
           }));
-          onFinal?.(event);
+          callbacks.onFinal?.(event);
         }
       },
       onError: (message) => {

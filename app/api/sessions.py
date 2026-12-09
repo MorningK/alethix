@@ -42,10 +42,11 @@ async def list_sessions(
     db: DbSession = None,  # type: ignore[assignment]
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=200),
 ) -> Page[SessionSummary]:
-    """列出当前用户会话（API-9），按更新时间倒序。"""
+    """列出当前用户会话（API-9），按更新时间倒序；q 搜索标题与消息内容。"""
     return await session_service.list_sessions(
-        user_id=user_id, db=db, page=page, page_size=page_size
+        user_id=user_id, db=db, page=page, page_size=page_size, q=q
     )
 
 

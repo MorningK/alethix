@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agents.schemas import SessionTitleOutput
 from app.api import ask as ask_api  # noqa: F401  # 确保路由模块已加载
 from app.core.errors import (
     ERR_ASK_BAD_MAX_ITER,
@@ -20,7 +21,13 @@ from app.main import app
 from app.models.agent import AgentRun, Iteration
 from app.models.session import Session
 from app.schemas.ask import AskRequest, AskResponse
-from app.services import agent_service, ask_service, retrieval_service
+from app.services import (
+    agent_service,
+    ask_service,
+    followup_service,
+    llm_service,
+    retrieval_service,
+)
 
 USER_ID = "9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34"
 SESSION_ID = "7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f"
@@ -167,9 +174,13 @@ async def test_empty_scope_skips_retrieval(monkeypatch):
     async def _persist(**kwargs):
         return "c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f"
 
+    async def _no_title(**kwargs):
+        return None
+
     monkeypatch.setattr(ask_service, "_resolve_scope", _scope)
     monkeypatch.setattr(retrieval_service, "search", _search)
     monkeypatch.setattr(ask_service, "_persist", _persist)
+    monkeypatch.setattr(ask_service, "generate_session_title", _no_title)
 
     result = await ask_service.run_single_ask(
         payload=payload, user_id=USER_ID, db=DummySession(), settings=None
@@ -178,12 +189,12 @@ async def test_empty_scope_skips_retrieval(monkeypatch):
     assert result.citations == []
 
 
-async def test_persist_locks_session_and_sets_first_turn_title():
+async def test_persist_locks_session_and_keeps_title():
     question = "这份文档提到的主要风险有哪些？"
     locked = Session(
         id=SESSION_ID,
         user_id=USER_ID,
-        title=None,
+        title="临时标题",
         default_document_ids=[],
         message_count=0,
     )
@@ -250,12 +261,105 @@ async def test_persist_locks_session_and_sets_first_turn_title():
     assert run_id
     assert "FOR UPDATE" in db.statement
     assert db.execution_options.get("populate_existing") is True
-    assert locked.title == question[:20]
+    assert locked.title == "临时标题"
     assert locked.message_count == 2
     assert [row.seq for row in db.rows[:2]] == [1, 2]
     persisted_iteration = next(row for row in db.rows if isinstance(row, Iteration))
     assert persisted_iteration.max_score == 0.75
     assert persisted_iteration.neighbor_chunk_count == 2
+
+
+async def test_prepare_ask_sets_temporary_title_on_first_turn(monkeypatch):
+    chat_session = Session(
+        id=SESSION_ID,
+        user_id=USER_ID,
+        title=None,
+        default_document_ids=[],
+        message_count=0,
+    )
+
+    async def _scope(*, payload, user_id, db):
+        return chat_session, [], {}
+
+    async def _followup(*, session_id, question, user_id, db, settings):
+        return question, []
+
+    monkeypatch.setattr(ask_service, "_resolve_scope", _scope)
+    monkeypatch.setattr(followup_service, "build_followup_context", _followup)
+
+    question = "这份文档提到的主要风险有哪些？后续内容不应进入标题"
+    prepared = await ask_service.prepare_ask(
+        payload=AskRequest(session_id=SESSION_ID, question=question, document_ids=[]),
+        user_id=USER_ID,
+        db=DummySession(),
+    )
+
+    assert prepared.question == question
+    assert chat_session.title == question[:20]
+
+
+async def test_generate_session_title_uses_structured_output(monkeypatch):
+    calls: dict = {}
+
+    async def _invoke(schema, *, messages, settings, node, temperature):
+        calls.update(schema=schema, messages=messages, node=node, temperature=temperature)
+        return SimpleNamespace(payload=SessionTitleOutput(title="  风险概览  "))
+
+    monkeypatch.setattr(llm_service, "invoke_structured", _invoke)
+
+    title = await ask_service.generate_session_title(
+        question="风险？", answer="答案", settings=None
+    )
+
+    assert title == "风险概览"
+    assert calls["schema"] is SessionTitleOutput
+    assert calls["node"] == "session_title"
+    assert "风险？" in calls["messages"][0][1]
+
+
+async def test_generate_session_title_returns_none_without_payload(monkeypatch):
+    async def _invoke(*args, **kwargs):
+        return SimpleNamespace(payload=None)
+
+    monkeypatch.setattr(llm_service, "invoke_structured", _invoke)
+
+    title = await ask_service.generate_session_title(
+        question="风险？", answer="答案", settings=None
+    )
+    assert title is None
+
+
+async def test_apply_generated_session_title_only_updates_first_turn():
+    class TitleDb:
+        def __init__(self, rowcount: int) -> None:
+            self.rowcount = rowcount
+            self.statement = ""
+            self.committed = False
+
+        async def execute(self, stmt, params=None):
+            self.statement = str(stmt)
+            return SimpleNamespace(rowcount=self.rowcount)
+
+        async def commit(self) -> None:
+            self.committed = True
+
+        async def rollback(self) -> None:
+            return None
+
+    updated_db = TitleDb(1)
+    updated = await ask_service.apply_generated_session_title(
+        session_id=SESSION_ID, user_id=USER_ID, title="风险概览", db=updated_db
+    )
+    assert updated is True
+    assert updated_db.committed is True
+    assert "SESSIONS" in updated_db.statement.upper()
+    assert "MESSAGE_COUNT" in updated_db.statement.upper()
+
+    skipped_db = TitleDb(0)
+    skipped = await ask_service.apply_generated_session_title(
+        session_id=SESSION_ID, user_id=USER_ID, title="风险概览", db=skipped_db
+    )
+    assert skipped is False
 
 
 async def test_mark_run_failed_does_not_overwrite_completed_run():

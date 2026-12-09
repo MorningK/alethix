@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ERR_SESSION_NOT_FOUND, ERR_SESSION_PARAM, ApiError
@@ -28,6 +28,26 @@ from app.schemas.session import (
     SessionResponse,
     SessionSummary,
 )
+
+
+def _like_pattern(query: str) -> str:
+    """转义 LIKE 通配符，避免搜索词被当作模式匹配语法。"""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _session_search_condition(query: str):
+    """会话标题或任意消息（提问/回复）命中搜索词。"""
+    pattern = _like_pattern(query)
+    return or_(
+        Session.title.ilike(pattern, escape="\\"),
+        exists(
+            select(Message.id).where(
+                Message.session_id == Session.id,
+                Message.content.ilike(pattern, escape="\\"),
+            )
+        ),
+    )
 
 
 def _normalize_document_ids(document_ids: list[str], max_count: int = 20) -> list[str]:
@@ -106,12 +126,16 @@ async def list_sessions(
     db: AsyncSession,
     page: int = 1,
     page_size: int = 20,
+    q: str | None = None,
 ) -> Page[SessionSummary]:
     """列出当前用户未删除会话（API-9），按更新时间倒序。"""
     if page < 1 or page_size < 1 or page_size > 100:
         raise ApiError(ERR_SESSION_PARAM, "分页参数超出范围", status=400)
 
-    conditions = (Session.user_id == user_id, Session.deleted_at.is_(None))
+    conditions = [Session.user_id == user_id, Session.deleted_at.is_(None)]
+    query = (q or "").strip()
+    if query:
+        conditions.append(_session_search_condition(query))
     total = int(await db.scalar(select(func.count()).select_from(Session).where(*conditions)) or 0)
     last_message = (
         select(Message.content)

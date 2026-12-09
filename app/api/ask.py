@@ -207,6 +207,9 @@ async def ask_stream(
         raise
 
     async def run() -> None:
+        answer_published = False
+        title_task: asyncio.Task[None] | None = None
+        is_first_turn = int(getattr(prepared.chat_session, "message_count", 0) or 0) == 0
         try:
             research = await agent_service.stream_research(
                 agent_run_id=agent_run_id,
@@ -246,18 +249,65 @@ async def ask_stream(
                     "citations": [item.model_dump(mode="json") for item in research.citations],
                 },
             )
+            answer_published = True
+            await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
+
+            if is_first_turn:
+
+                async def _generate_title() -> None:
+                    try:
+                        title = await ask_service.generate_session_title(
+                            question=prepared.payload.question,
+                            answer=research.answer,
+                            settings=settings,
+                        )
+                        if not title:
+                            return
+                        updated = await ask_service.apply_generated_session_title(
+                            session_id=str(prepared.chat_session.id),
+                            user_id=user_id,
+                            title=title,
+                            db=db,
+                        )
+                        if updated:
+                            await publish(
+                                "session_title",
+                                {
+                                    "session_id": str(prepared.chat_session.id),
+                                    "title": title,
+                                },
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "会话标题后台生成失败",
+                            extra=safe_extra(agent_run_id=agent_run_id, reason=type(exc).__name__),
+                        )
+
+                title_task = asyncio.create_task(_generate_title())
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(title_task)
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)
         except asyncio.CancelledError:
-            logger.info("流式问答已取消", extra=safe_extra(agent_run_id=agent_run_id))
-            _emit_cancelled_run_metric(agent_run_id)
-            with suppress(Exception):
-                await ask_service.mark_run_failed(
-                    agent_run_id=agent_run_id, user_id=user_id, db=db, stop_reason=None
-                )
+            if not answer_published:
+                logger.info("流式问答已取消", extra=safe_extra(agent_run_id=agent_run_id))
+                _emit_cancelled_run_metric(agent_run_id)
+                with suppress(Exception):
+                    await ask_service.mark_run_failed(
+                        agent_run_id=agent_run_id, user_id=user_id, db=db, stop_reason=None
+                    )
+                with suppress(Exception):
+                    await store.mark_terminal(agent_run_id)
+                raise
+            logger.info(
+                "最终答案已推送，继续后台生成标题",
+                extra=safe_extra(agent_run_id=agent_run_id),
+            )
+            if title_task is not None and not title_task.done():
+                with suppress(asyncio.CancelledError, Exception):
+                    await asyncio.shield(title_task)
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)
-            raise
         except ApiError as exc:
             internal_error = exc.status >= 500
             _emit_failed_run_metric(agent_run_id, internal_error=internal_error)

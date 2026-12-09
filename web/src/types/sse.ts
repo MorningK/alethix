@@ -50,13 +50,20 @@ export type ResearchEvent =
       citations: Citation[];
     }
   | {
+      type: 'session_title';
+      session_id: string;
+      title: string;
+    }
+  | {
       type: 'error';
       code: string;
       message: string;
       trace_id: string;
     };
 
+export type StartedEvent = Extract<ResearchEvent, { type: 'started' }>;
 export type FinalAnswerEvent = Extract<ResearchEvent, { type: 'final_answer' }>;
+export type SessionTitleEvent = Extract<ResearchEvent, { type: 'session_title' }>;
 export type ResearchErrorEvent = Extract<ResearchEvent, { type: 'error' }>;
 
 /** 调研过程中的单个时间线节点（由事件聚合而来） */

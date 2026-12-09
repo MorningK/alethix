@@ -72,10 +72,18 @@ def stream_env(monkeypatch):
     async def _release(**kwargs):
         lock_calls.append(("release", kwargs))
 
+    async def _title(**kwargs):
+        return "文档风险概览"
+
+    async def _apply_title(**kwargs):
+        return True
+
     monkeypatch.setattr(ask_service, "prepare_ask", _prepare)
     monkeypatch.setattr(ask_service, "persist_research", _persist)
     monkeypatch.setattr(ask_service, "acquire_ask_lock", _acquire)
     monkeypatch.setattr(ask_service, "release_ask_lock", _release)
+    monkeypatch.setattr(ask_service, "generate_session_title", _title, raising=False)
+    monkeypatch.setattr(ask_service, "apply_generated_session_title", _apply_title, raising=False)
     sse_event_service.set_event_store(InMemorySSEEventStore(max_events=100))
 
     yield {"monkeypatch": monkeypatch, "lock_calls": lock_calls}
@@ -133,12 +141,38 @@ def test_stream_emits_full_event_sequence(stream_env):
     assert response.headers["x-accel-buffering"] == "no"
 
     body = response.text
-    for event in ("started", "iteration", "retrieved", "reasoning", "final_answer"):
+    for event in (
+        "started",
+        "iteration",
+        "retrieved",
+        "reasoning",
+        "final_answer",
+        "session_title",
+    ):
         assert f"event: {event}" in body
+    assert body.index("event: final_answer") < body.index("event: session_title")
     assert "数据合规风险" in body
+    assert "文档风险概览" in body
     assert "id: 1" in body
     assert "event: error" not in body
-    assert [name for name, _ in stream_env["lock_calls"]] == ["acquire", "release"]
+    assert [name for name, _ in stream_env["lock_calls"]] == ["acquire", "release", "release"]
+
+
+def test_title_generation_failure_does_not_emit_error(stream_env):
+    monkeypatch = stream_env["monkeypatch"]
+    monkeypatch.setattr(agent_service, "stream_research", _fake_stream)
+
+    async def _fail_title(**kwargs):
+        raise RuntimeError("title llm unavailable")
+
+    monkeypatch.setattr(ask_service, "generate_session_title", _fail_title)
+
+    response = TestClient(app).post("/api/v1/ask/stream", headers=HEADERS, json=PAYLOAD)
+
+    assert response.status_code == 200
+    assert "event: final_answer" in response.text
+    assert "event: session_title" not in response.text
+    assert "event: error" not in response.text
 
 
 def test_pre_stream_validation_returns_json_error(stream_env):
