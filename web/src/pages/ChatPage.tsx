@@ -12,6 +12,7 @@ import { SessionRail } from '@/components/session/SessionRail';
 import { useAskStream } from '@/hooks/useAskStream';
 import { useSessionMessages } from '@/hooks/useSession';
 import { useAppStore } from '@/store/useAppStore';
+import type { Message } from '@/types/session';
 import type { FinalAnswerEvent } from '@/types/sse';
 import {
   toBubbleItems,
@@ -36,6 +37,7 @@ export function ChatPage() {
   });
   const [researchOpen, setResearchOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [hiddenScopeCount, setHiddenScopeCount] = useState(0);
@@ -70,6 +72,7 @@ export function ChatPage() {
     if (previousSessionId !== undefined && previousSessionId !== activeSessionId) {
       reset();
       setSelectedRunId(null);
+      setSelectedMessage(null);
     }
   }, [activeSessionId, reset]);
 
@@ -128,6 +131,7 @@ export function ChatPage() {
     if (!activeSessionId) return;
     setValue('');
     setSelectedRunId(null);
+    setSelectedMessage(null);
     turnRef.current += 1;
     const turn = turnRef.current;
     start(
@@ -145,10 +149,15 @@ export function ChatPage() {
     const runs = history.items.filter(
       (item) => item.role === 'assistant' && item.agent_run_id && item.iterations?.length,
     );
-    const selected = selectedRunId
+    const selectedFromPage = selectedRunId
       ? runs.find((item) => item.agent_run_id === selectedRunId)
       : undefined;
-    const target = selected ?? runs[runs.length - 1];
+    // 分页切换后旧消息可能不在当前页；用选中时的快照兜底，避免静默改选其他 run。
+    const selectedSnapshot =
+      selectedRunId && selectedMessage?.agent_run_id === selectedRunId
+        ? selectedMessage
+        : undefined;
+    const target = selectedFromPage ?? selectedSnapshot ?? runs[runs.length - 1];
     return {
       runId: target?.agent_run_id ?? null,
       items: target ? toResearchChainItemsFromMessage(target) : [],
@@ -156,7 +165,7 @@ export function ChatPage() {
         ? '该回答未记录调研过程'
         : '该会话暂无可回放的调研过程；发起提问后可在此查看。',
     };
-  }, [history.items, selectedRunId]);
+  }, [history.items, selectedRunId, selectedMessage]);
 
   const isLiveResearch =
     timelineState.running ||
@@ -175,7 +184,10 @@ export function ChatPage() {
         error: timelineState.error,
         aborted: timelineState.aborted,
         selectedRunId: displayedRunId,
-        onSelectRun: setSelectedRunId,
+        onSelectRun: (runId, message) => {
+          setSelectedRunId(runId);
+          setSelectedMessage(message);
+        },
       }),
     [
       history.items,

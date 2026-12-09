@@ -107,7 +107,7 @@ export function toBubbleItems(params: {
   error: string | null;
   aborted: boolean;
   selectedRunId?: string | null;
-  onSelectRun?: (runId: string) => void;
+  onSelectRun?: (runId: string, message: Message) => void;
 }): ChatBubbleItem[] {
   const {
     history,
@@ -142,13 +142,13 @@ export function toBubbleItems(params: {
               'aria-label': '查看该回答的调研过程',
               onClick: (event) => {
                 event.stopPropagation();
-                onSelectRun?.(selectableRunId);
+                onSelectRun?.(selectableRunId, message);
               },
             },
             '查看调研过程',
           )
         : undefined,
-      onClick: selectableRunId ? () => onSelectRun?.(selectableRunId) : undefined,
+      onClick: selectableRunId ? () => onSelectRun?.(selectableRunId, message) : undefined,
     };
   });
 
@@ -224,7 +224,9 @@ export function toResearchChainItems(
           ? [
               `召回 ${node.retrieved_chunk_count ?? 0} 条`,
               `新增 ${node.new_chunk_count ?? 0} 条`,
-              `最高分 ${(node.max_score ?? 0).toFixed(2)}`,
+              ...(node.max_score !== undefined && node.max_score !== null
+                ? [`最高分 ${node.max_score.toFixed(2)}`]
+                : []),
             ]
           : undefined,
       },
