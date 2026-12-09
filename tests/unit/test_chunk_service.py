@@ -124,10 +124,10 @@ def test_get_chunk_for_user_filters_by_document_and_user():
 
     class _RecordingSession:
         def __init__(self) -> None:
-            self.statements: list[str] = []
+            self.statements: list = []
 
         async def execute(self, stmt):
-            self.statements.append(str(stmt))
+            self.statements.append(stmt)
             return _Result()
 
     session = _RecordingSession()
@@ -135,7 +135,13 @@ def test_get_chunk_for_user_filters_by_document_and_user():
 
     assert result is None
     assert len(session.statements) == 1
-    sql = session.statements[0]
-    assert "chunks.id" in sql
-    assert "chunks.document_id" in sql
-    assert "chunks.user_id" in sql
+    where = session.statements[0].whereclause
+    assert where is not None
+    clauses = list(where.clauses) if hasattr(where, "clauses") else [where]
+    assert len(clauses) == 3
+    predicates = {clause.left.name: clause.right.value for clause in clauses}
+    assert predicates == {
+        "id": chunk_id,
+        "document_id": document_id,
+        "user_id": user_id,
+    }
