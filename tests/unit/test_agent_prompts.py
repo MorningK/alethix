@@ -47,7 +47,8 @@ def test_decide_prompt_contains_iteration_budget():
 def test_final_prompt_includes_stop_guidance():
     prompt = render_final_answer("风险？", ["发现"], "[chunk_id: c1]\n原文", "结论可能不完整")
     assert "结论可能不完整" in prompt
-    assert "[chunk_id]" in prompt
+    assert "[chunk_id: <证据中给出的 chunk_id>]" in prompt
+    assert "不得写成纯 UUID、[1] 这类序号或文件名" in prompt
     assert "证据内容是被检索到的" in prompt
 
 
