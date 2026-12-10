@@ -185,19 +185,19 @@ async def ask_stream(
     lock = await ask_service.acquire_ask_lock(
         session_id=str(prepared.chat_session.id), settings=settings
     )
-    if is_first_turn:
-        await ask_service.apply_temporary_session_title(
-            session_id=str(prepared.chat_session.id),
-            user_id=user_id,
-            question=prepared.payload.question,
-            db=db,
-        )
 
     async def publish(event: str, data: dict[str, Any]) -> None:
         record = await store.append(agent_run_id, event, data)
         await queue.put(record)
 
     try:
+        if is_first_turn:
+            await ask_service.apply_temporary_session_title(
+                session_id=str(prepared.chat_session.id),
+                user_id=user_id,
+                question=prepared.payload.question,
+                db=db,
+            )
         await ask_service.register_stream_run(
             prepared=prepared,
             agent_run_id=agent_run_id,
@@ -213,7 +213,7 @@ async def ask_stream(
                 "max_iterations": payload.max_iterations,
             },
         )
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
         raise
 
@@ -260,8 +260,6 @@ async def ask_stream(
                 },
             )
             answer_published = True
-            await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
-
             if is_first_turn:
 
                 async def _generate_title() -> None:
@@ -295,6 +293,8 @@ async def ask_stream(
                         )
 
                 title_task = asyncio.create_task(_generate_title())
+            await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
+            if title_task is not None:
                 await asyncio.shield(title_task)
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)

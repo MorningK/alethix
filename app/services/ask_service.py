@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -58,27 +59,36 @@ def temporary_session_title(question: str) -> str:
     return question.strip()[:20]
 
 
+async def _commit_title_update(db: AsyncSession, stmt, *, node: str) -> bool:
+    """用保存点隔离可选标题更新，失败时只回滚标题事务。"""
+    try:
+        async with db.begin_nested():
+            result = await db.execute(stmt)
+        await db.commit()
+        return bool(getattr(result, "rowcount", 0))
+    except Exception as exc:  # noqa: BLE001
+        with suppress(Exception):
+            await db.rollback()
+        logger.warning("会话标题更新失败", extra=safe_extra(node=node, reason=type(exc).__name__))
+        return False
+
+
 async def apply_temporary_session_title(
     *, session_id: str, user_id: str, question: str, db: AsyncSession
 ) -> bool:
     """仅在已取得会话锁且确认为首轮时写入临时标题；返回是否实际更新。"""
-    try:
-        result = await db.execute(
-            update(Session)
-            .where(
-                Session.id == session_id,
-                Session.user_id == user_id,
-                Session.deleted_at.is_(None),
-                Session.message_count == 0,
-            )
-            .values(title=temporary_session_title(question))
+    return await _commit_title_update(
+        db,
+        update(Session)
+        .where(
+            Session.id == session_id,
+            Session.user_id == user_id,
+            Session.deleted_at.is_(None),
+            Session.message_count == 0,
         )
-        await db.commit()
-        return bool(getattr(result, "rowcount", 0))
-    except Exception as exc:  # noqa: BLE001
-        await db.rollback()
-        logger.warning("临时会话标题写入失败", extra=safe_extra(reason=type(exc).__name__))
-        return False
+        .values(title=temporary_session_title(question)),
+        node="temporary_title",
+    )
 
 
 @dataclass(frozen=True)
@@ -244,23 +254,18 @@ async def apply_generated_session_title(
     *, session_id: str, user_id: str, title: str, expected_title: str, db: AsyncSession
 ) -> bool:
     """仅当标题仍是首轮临时标题时覆盖；返回是否实际更新。"""
-    try:
-        result = await db.execute(
-            update(Session)
-            .where(
-                Session.id == session_id,
-                Session.user_id == user_id,
-                Session.deleted_at.is_(None),
-                Session.title == expected_title,
-            )
-            .values(title=title)
+    return await _commit_title_update(
+        db,
+        update(Session)
+        .where(
+            Session.id == session_id,
+            Session.user_id == user_id,
+            Session.deleted_at.is_(None),
+            Session.title == expected_title,
         )
-        await db.commit()
-        return bool(getattr(result, "rowcount", 0))
-    except Exception as exc:  # noqa: BLE001
-        await db.rollback()
-        logger.warning("会话标题更新失败", extra=safe_extra(reason=type(exc).__name__))
-        return False
+        .values(title=title),
+        node="generated_title",
+    )
 
 
 def ask_lock_ttl(settings: Settings) -> int:
@@ -577,12 +582,12 @@ async def run_single_ask(
 
     lock = await acquire_ask_lock(session_id=session_id, settings=s)
     expected_title = temporary_session_title(payload.question) if is_first_turn else ""
-    if is_first_turn:
-        await apply_temporary_session_title(
-            session_id=session_id, user_id=user_id, question=payload.question, db=db
-        )
 
     try:
+        if is_first_turn:
+            await apply_temporary_session_title(
+                session_id=session_id, user_id=user_id, question=payload.question, db=db
+            )
         if prepared.scope_ids:
             research = await agent_service.run_research(
                 agent_run_id=str(uuid.uuid4()),
@@ -643,7 +648,7 @@ async def run_single_ask(
             )
             return AskResponse(
                 agent_run_id=agent_run_id,
-                session_id=chat_session.id,
+                session_id=session_id,
                 question=payload.question,
                 answer=research.answer,
                 confidence=research.confidence,  # type: ignore[arg-type]
@@ -717,7 +722,7 @@ async def run_single_ask(
         )
         return AskResponse(
             agent_run_id=agent_run_id,
-            session_id=chat_session.id,
+            session_id=session_id,
             question=payload.question,
             answer=generated.answer,
             confidence=generated.confidence,

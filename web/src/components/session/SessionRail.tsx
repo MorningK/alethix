@@ -23,21 +23,21 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
   const deferredKeyword = useDeferredValue(keyword);
   const sessions = useSessions(deferredKeyword);
   const items = sessions.items;
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = sessions;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = sessions;
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
     const nearBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 200;
-    if (nearBottom && hasNextPage && !isFetchingNextPage) {
+    if (nearBottom && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) {
       void fetchNextPage();
     }
   };
 
   useEffect(() => {
     const target = loadMoreRef.current;
-    if (!target || !hasNextPage || isFetchingNextPage) return;
+    if (!target || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) void fetchNextPage();
@@ -46,7 +46,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   const selectSession = (item: SessionSummary) => {
     setCurrentSession(item);
@@ -201,6 +201,13 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
         {sessions.isFetchingNextPage && (
           <div className="flex justify-center py-3">
             <Spin size="small" />
+          </div>
+        )}
+        {isFetchNextPageError && (
+          <div className="flex justify-center py-2">
+            <Button size="small" onClick={() => void fetchNextPage()}>
+              加载更多失败，重试
+            </Button>
           </div>
         )}
       </div>

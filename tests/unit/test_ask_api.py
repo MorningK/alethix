@@ -63,6 +63,14 @@ class DummySession:
         return None
 
 
+class NoopTransaction:
+    async def __aenter__(self):
+        return None
+
+    async def __aexit__(self, *args):
+        return False
+
+
 @pytest.fixture
 def client(monkeypatch):
     async def _override_session():
@@ -287,6 +295,9 @@ async def test_apply_temporary_session_title_only_when_first_turn():
         async def rollback(self) -> None:
             return None
 
+        def begin_nested(self):
+            return NoopTransaction()
+
     question = "这份文档提到的主要风险有哪些？后续内容不应进入标题"
     expected_title = question.strip()[:20]
     db = TitleDb(1)
@@ -355,6 +366,9 @@ async def test_apply_generated_session_title_uses_expected_title():
 
         async def rollback(self) -> None:
             return None
+
+        def begin_nested(self):
+            return NoopTransaction()
 
     updated_db = TitleDb(1)
     updated = await ask_service.apply_generated_session_title(

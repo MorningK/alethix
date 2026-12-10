@@ -17,6 +17,7 @@ interface PaginationState {
 }
 
 const SESSION_PAGE_SIZE = 20;
+const SESSION_SEARCH_MAX_CHARS = 200;
 
 /** 会话列表：按页加载，由滚动触底触发下一页；搜索交给后端接口。 */
 export function useSessions(keyword: string) {
@@ -26,7 +27,7 @@ export function useSessions(keyword: string) {
       listSessions({
         page: pageParam,
         page_size: SESSION_PAGE_SIZE,
-        q: keyword.trim() || undefined,
+        q: keyword.trim().slice(0, SESSION_SEARCH_MAX_CHARS) || undefined,
       }),
     initialPageParam: 1,
     getNextPageParam: (lastPage, allPages) => {
