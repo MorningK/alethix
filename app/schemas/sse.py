@@ -60,6 +60,12 @@ class FinalAnswerEvent(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
 
 
+class SessionTitleEvent(BaseModel):
+    type: Literal["session_title"] = "session_title"
+    session_id: str
+    title: str
+
+
 class ErrorEvent(BaseModel):
     type: Literal["error"] = "error"
     code: str
@@ -73,5 +79,6 @@ __all__ = [
     "IterationEvent",
     "ReasoningEvent",
     "RetrievedEvent",
+    "SessionTitleEvent",
     "StartedEvent",
 ]

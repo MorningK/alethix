@@ -77,6 +77,16 @@ class CitationInput(BaseModel):
     quote: str = ""
 
 
+class SessionTitleOutput(BaseModel):
+    """会话标题生成输出。"""
+
+    title: str = Field(
+        min_length=1,
+        max_length=40,
+        description="8~20 字左右的简洁中文会话标题，概括问题与回答",
+    )
+
+
 class FinalAnswerOutput(BaseModel):
     """NODE-5 final_answer 输出。"""
 

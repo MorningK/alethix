@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deleteSession, listMessages, listSessions } from '@/api/sessions';
 import { useAppStore } from '@/store/useAppStore';
 import type { Message } from '@/types/session';
@@ -16,28 +16,33 @@ interface PaginationState {
   oldestLoadedPage: number;
 }
 
-const SESSION_PAGE_SIZE = 100;
-const MAX_SESSION_PAGES = 50;
+const SESSION_PAGE_SIZE = 20;
+const SESSION_SEARCH_MAX_CHARS = 200;
 
-/** 会话列表：顺序加载全部页，确保搜索与切换覆盖超过 100 条的会话。 */
-export function useSessions() {
-  return useQuery({
-    queryKey: ['sessions'],
-    queryFn: async () => {
-      const items: Awaited<ReturnType<typeof listSessions>>['items'] = [];
-      let page = 1;
-      let total = 0;
-      while (page <= MAX_SESSION_PAGES) {
-        const payload = await listSessions({ page, page_size: SESSION_PAGE_SIZE });
-        items.push(...payload.items);
-        total = payload.total;
-        if (items.length >= total || payload.items.length === 0) break;
-        page += 1;
-      }
-      return { items, total };
+/** 会话列表：按页加载，由滚动触底触发下一页；搜索交给后端接口。 */
+export function useSessions(keyword: string) {
+  const query = useInfiniteQuery({
+    queryKey: ['sessions', keyword.trim()],
+    queryFn: ({ pageParam }) =>
+      listSessions({
+        page: pageParam,
+        page_size: SESSION_PAGE_SIZE,
+        q: keyword.trim().slice(0, SESSION_SEARCH_MAX_CHARS) || undefined,
+      }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages) => {
+      if (lastPage.items.length === 0) return undefined;
+      if (allPages.length * lastPage.page_size >= lastPage.total) return undefined;
+      return lastPage.page + 1;
     },
     staleTime: 10_000,
   });
+
+  return {
+    ...query,
+    items: query.data?.pages.flatMap((page) => page.items) ?? [],
+    total: query.data?.pages[0]?.total ?? 0,
+  };
 }
 
 /** 软删会话：同步清理列表、历史缓存与当前会话状态。 */

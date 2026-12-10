@@ -10,7 +10,7 @@ export function useCreateSession() {
   const setCurrentSession = useAppStore((state) => state.setCurrentSession);
 
   return useMutation({
-    mutationFn: () => createSession({ title: '新调研会话' }),
+    mutationFn: () => createSession({}),
     onSuccess: (session) => {
       setCurrentSession(session);
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });

@@ -177,8 +177,8 @@ def test_list_sessions_returns_paginated_summaries(client, monkeypatch):
     http, _ = client
     calls: dict = {}
 
-    async def _list(*, user_id, db, page, page_size):
-        calls.update(user_id=user_id, page=page, page_size=page_size)
+    async def _list(*, user_id, db, page, page_size, q=None):
+        calls.update(user_id=user_id, page=page, page_size=page_size, q=q)
         return Page[SessionSummary](
             items=[
                 SessionSummary(
@@ -194,12 +194,12 @@ def test_list_sessions_returns_paginated_summaries(client, monkeypatch):
         )
 
     monkeypatch.setattr(session_service, "list_sessions", _list)
-    response = http.get("/api/v1/sessions?page=1&page_size=5", headers=HEADERS)
+    response = http.get("/api/v1/sessions?page=1&page_size=5&q=风险", headers=HEADERS)
     assert response.status_code == 200
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["last_message"] == "主要风险包括数据合规风险"
-    assert calls == {"user_id": USER_ID, "page": 1, "page_size": 5}
+    assert calls == {"user_id": USER_ID, "page": 1, "page_size": 5, "q": "风险"}
 
 
 def test_list_sessions_requires_user_header(client):

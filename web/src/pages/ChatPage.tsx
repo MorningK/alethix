@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Drawer, Tag, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PanelLeft, PanelRight } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { listDocuments } from '@/api/documents';
@@ -23,8 +23,10 @@ import {
 /** Ant Design X 问答调研页：会话侧栏 + 对话区 + 可收起的调研过程。 */
 export function ChatPage() {
   const { sessionId } = useParams();
+  const queryClient = useQueryClient();
   const currentSessionId = useAppStore((state) => state.currentSessionId);
   const currentSession = useAppStore((state) => state.currentSession);
+  const setCurrentSession = useAppStore((state) => state.setCurrentSession);
   const selectedDocIds = useAppStore((state) => state.selectedDocIds);
   const activeSessionId = sessionId ?? currentSessionId;
   const session = currentSession?.session_id === activeSessionId ? currentSession : null;
@@ -114,6 +116,7 @@ export function ChatPage() {
       if (activeSessionRef.current !== activeSessionId || turnRef.current !== turn) return;
       try {
         const refreshed = await historyRef.current.refetchHistory();
+        void queryClient.invalidateQueries({ queryKey: ['sessions'] });
         const persisted = refreshed.items.some(
           (item) => item.role === 'assistant' && item.agent_run_id === event.agent_run_id,
         );
@@ -124,7 +127,7 @@ export function ChatPage() {
         console.error('[chat] 历史刷新失败，保留当前答案', error);
       }
     },
-    [activeSessionId, settle],
+    [activeSessionId, queryClient, settle],
   );
 
   const handleSubmit = (question: string) => {
@@ -141,7 +144,18 @@ export function ChatPage() {
         document_ids: scopeIds,
         max_iterations: 3,
       },
-      (event) => handleFinal(event, turn),
+      {
+        onStarted: () => {
+          void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+        },
+        onFinal: (event) => handleFinal(event, turn),
+        onTitle: (event) => {
+          if (event.session_id === activeSessionRef.current && session) {
+            setCurrentSession({ ...session, title: event.title });
+          }
+          void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+        },
+      },
     );
   };
 

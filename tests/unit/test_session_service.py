@@ -59,13 +59,16 @@ class FakeDb:
     def __init__(self, results: list[SimpleNamespace]) -> None:
         self.results = list(results)
         self.index = 0
+        self.statements: list[str] = []
 
     async def execute(self, stmt, params=None):
+        self.statements.append(str(stmt))
         result = self.results[min(self.index, len(self.results) - 1)]
         self.index += 1
         return result
 
     async def scalar(self, stmt, params=None):
+        self.statements.append(str(stmt))
         result = self.results[min(self.index, len(self.results) - 1)]
         self.index += 1
         return result.scalar_one()
@@ -254,6 +257,37 @@ async def test_list_sessions_returns_summaries():
     assert page.total == 1
     assert page.items[0].session_id == SESSION_ID
     assert page.items[0].last_message == "主要风险包括数据合规风险"
+
+
+def test_like_pattern_escapes_wildcards():
+    assert session_service._like_pattern("50%_\\报告") == "%50\\%\\_\\\\报告%"
+
+
+async def test_list_sessions_search_matches_title_and_messages():
+    rows = SimpleNamespace(all=lambda: [(_session_row(), "主要风险包括数据合规风险")])
+    db = FakeDb([_result(count=1), rows])
+
+    page = await session_service.list_sessions(
+        user_id=USER_ID, db=db, page=1, page_size=20, q="风险"
+    )
+
+    assert page.total == 1
+    assert len(db.statements) == 2
+    for sql in db.statements:
+        upper = sql.upper()
+        assert "LIKE" in upper
+        assert "ESCAPE" in upper
+        assert "EXISTS" in upper
+        assert "MESSAGES" in upper
+
+
+async def test_list_sessions_without_query_does_not_filter_messages():
+    rows = SimpleNamespace(all=lambda: [(_session_row(), "摘要")])
+    db = FakeDb([_result(count=1), rows])
+
+    await session_service.list_sessions(user_id=USER_ID, db=db, page=1, page_size=20)
+
+    assert "EXISTS" not in db.statements[0].upper()
 
 
 async def test_delete_session_soft_deletes_owned_session():

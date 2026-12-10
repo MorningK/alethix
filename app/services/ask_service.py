@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.prompts import render_session_title
+from app.agents.schemas import SessionTitleOutput
 from app.core.config import Settings, get_settings
 from app.core.errors import (
     ERR_AGENT_FAILED,
@@ -41,6 +44,7 @@ from app.services import (
     answer_service,
     citation_service,
     followup_service,
+    llm_service,
     observability_service,
     retrieval_service,
 )
@@ -48,6 +52,43 @@ from app.services import (
 logger = get_logger(__name__)
 
 _SESSION_LOCK_PERSISTENCE_BUFFER_SECONDS = 30
+
+
+def temporary_session_title(question: str) -> str:
+    """首轮问答前的临时标题：用户原始问题前 20 字。"""
+    return question.strip()[:20]
+
+
+async def _commit_title_update(db: AsyncSession, stmt, *, node: str) -> bool:
+    """用保存点隔离可选标题更新，失败时只回滚标题事务。"""
+    try:
+        async with db.begin_nested():
+            result = await db.execute(stmt)
+        await db.commit()
+        return bool(getattr(result, "rowcount", 0))
+    except Exception as exc:  # noqa: BLE001
+        with suppress(Exception):
+            await db.rollback()
+        logger.warning("会话标题更新失败", extra=safe_extra(node=node, reason=type(exc).__name__))
+        return False
+
+
+async def apply_temporary_session_title(
+    *, session_id: str, user_id: str, question: str, db: AsyncSession
+) -> bool:
+    """仅在已取得会话锁且确认为首轮时写入临时标题；返回是否实际更新。"""
+    return await _commit_title_update(
+        db,
+        update(Session)
+        .where(
+            Session.id == session_id,
+            Session.user_id == user_id,
+            Session.deleted_at.is_(None),
+            Session.message_count == 0,
+        )
+        .values(title=temporary_session_title(question)),
+        node="temporary_title",
+    )
 
 
 @dataclass(frozen=True)
@@ -191,6 +232,42 @@ async def prepare_ask(
     )
 
 
+async def generate_session_title(*, question: str, answer: str, settings: Settings) -> str | None:
+    """根据首轮问题与回答生成会话标题；失败返回 None，不阻断问答。"""
+    try:
+        result = await llm_service.invoke_structured(
+            SessionTitleOutput,
+            messages=[("user", render_session_title(question, answer))],
+            settings=settings,
+            node="session_title",
+            temperature=0,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("会话标题生成失败", extra=safe_extra(reason=type(exc).__name__))
+        return None
+    if result.payload is None:
+        return None
+    return result.payload.title.strip()[:255] or None
+
+
+async def apply_generated_session_title(
+    *, session_id: str, user_id: str, title: str, expected_title: str, db: AsyncSession
+) -> bool:
+    """仅当标题仍是首轮临时标题时覆盖；返回是否实际更新。"""
+    return await _commit_title_update(
+        db,
+        update(Session)
+        .where(
+            Session.id == session_id,
+            Session.user_id == user_id,
+            Session.deleted_at.is_(None),
+            Session.title == expected_title,
+        )
+        .values(title=title),
+        node="generated_title",
+    )
+
+
 def ask_lock_ttl(settings: Settings) -> int:
     """会话锁 TTL 必须覆盖完整调研，避免长任务期间锁提前过期。"""
     ttl = max(
@@ -275,8 +352,6 @@ async def _persist(
             raise ApiError(ERR_SESSION_NOT_FOUND, "会话不存在", status=404)
 
         seq = int(locked.message_count or 0)
-        if seq == 0 and not locked.title:
-            locked.title = payload.question.strip()[:20]
 
         messages = [
             Message(
@@ -503,10 +578,16 @@ async def run_single_ask(
     prepared = await prepare_ask(payload=payload, user_id=user_id, db=db, settings=s)
     chat_session = prepared.chat_session
     session_id = str(chat_session.id)
+    is_first_turn = int(getattr(chat_session, "message_count", 0) or 0) == 0
 
     lock = await acquire_ask_lock(session_id=session_id, settings=s)
+    expected_title = temporary_session_title(payload.question) if is_first_turn else ""
 
     try:
+        if is_first_turn:
+            await apply_temporary_session_title(
+                session_id=session_id, user_id=user_id, question=payload.question, db=db
+            )
         if prepared.scope_ids:
             research = await agent_service.run_research(
                 agent_run_id=str(uuid.uuid4()),
@@ -543,6 +624,18 @@ async def run_single_ask(
                 fallback_count=research.fallback_count,
                 max_score=research.state.get("max_score"),
             )
+            if is_first_turn:
+                title = await generate_session_title(
+                    question=payload.question, answer=research.answer, settings=s
+                )
+                if title:
+                    await apply_generated_session_title(
+                        session_id=session_id,
+                        user_id=user_id,
+                        title=title,
+                        expected_title=expected_title,
+                        db=db,
+                    )
             observability_service.emit_agent_run_metric(
                 agent_run_id=agent_run_id,
                 status="done",
@@ -555,7 +648,7 @@ async def run_single_ask(
             )
             return AskResponse(
                 agent_run_id=agent_run_id,
-                session_id=chat_session.id,
+                session_id=session_id,
                 question=payload.question,
                 answer=research.answer,
                 confidence=research.confidence,  # type: ignore[arg-type]
@@ -606,6 +699,18 @@ async def run_single_ask(
             citation_filtered_count=filtered_count,
             duration_ms=duration_ms,
         )
+        if is_first_turn:
+            title = await generate_session_title(
+                question=payload.question, answer=generated.answer, settings=s
+            )
+            if title:
+                await apply_generated_session_title(
+                    session_id=session_id,
+                    user_id=user_id,
+                    title=title,
+                    expected_title=expected_title,
+                    db=db,
+                )
         observability_service.emit_agent_run_metric(
             agent_run_id=agent_run_id,
             status="done",
@@ -617,7 +722,7 @@ async def run_single_ask(
         )
         return AskResponse(
             agent_run_id=agent_run_id,
-            session_id=chat_session.id,
+            session_id=session_id,
             question=payload.question,
             answer=generated.answer,
             confidence=generated.confidence,
@@ -644,4 +749,11 @@ async def run_single_ask(
         await release_ask_lock(session_id=session_id, lock=lock)
 
 
-__all__ = ["prepare_ask", "run_single_ask"]
+__all__ = [
+    "apply_generated_session_title",
+    "apply_temporary_session_title",
+    "generate_session_title",
+    "prepare_ask",
+    "run_single_ask",
+    "temporary_session_title",
+]

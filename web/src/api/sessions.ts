@@ -8,7 +8,7 @@ export async function createSession(params: { title?: string; default_document_i
 }
 
 /** API-9 会话列表 */
-export async function listSessions(params: { page?: number; page_size?: number } = {}) {
+export async function listSessions(params: { page?: number; page_size?: number; q?: string } = {}) {
   const { data } = await http.get<Paginated<SessionSummary>>('/sessions', { params });
   return data;
 }

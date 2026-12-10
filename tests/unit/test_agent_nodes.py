@@ -380,6 +380,31 @@ async def test_final_answer_removes_unverifiable_uuid_markers():
     assert config["configurable"]["metrics"]["invalid_citation_marker_count"] == 1
 
 
+async def test_final_answer_removes_unverifiable_prefixed_citation_markers():
+    valid_id = "751f4bd8-05fc-47ee-b515-74d4d6615777"
+    invalid_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    hit = ServiceHit(chunk_id=valid_id, document_id="doc-1", content="合规风险", score=0.9)
+    llm = FakeLLM(
+        _result(
+            FinalAnswerOutput(
+                answer=f"结论 [chunk_id: {invalid_id}] 与 [chunk_id: {valid_id}]",
+                confidence="high",
+                citations=[{"chunk_id": valid_id, "document_id": "doc-1"}],
+            )
+        )
+    )
+    config = _config(llm, hits={hit.chunk_id: hit.__dict__})
+
+    result = await nodes.final_answer(
+        _state(stop_reason="sufficient", used_chunk_ids=[valid_id]), config
+    )
+
+    assert f"[chunk_id: {invalid_id}]" not in result["final_answer"]
+    assert f"[chunk_id: {valid_id}]" in result["final_answer"]
+    assert result["confidence"] == "low"
+    assert config["configurable"]["metrics"]["invalid_citation_marker_count"] == 1
+
+
 async def test_final_answer_preserves_ordinary_bracketed_text():
     valid_id = "751f4bd8-05fc-47ee-b515-74d4d6615777"
     hit = ServiceHit(chunk_id=valid_id, document_id="doc-1", content="合规风险", score=0.9)
