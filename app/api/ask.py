@@ -34,7 +34,7 @@ from app.services.sse_event_service import EventRecord
 router = APIRouter(tags=["ask"])
 logger = get_logger(__name__)
 
-_TERMINAL_EVENTS = {"final_answer", "error"}
+_TERMINAL_EVENTS = {"error"}
 
 
 def _emit_failed_run_metric(agent_run_id: str, *, internal_error: bool) -> None:
@@ -178,9 +178,20 @@ async def ask_stream(
     agent_run_id = str(uuid.uuid4())
     await store.clear(agent_run_id)
     queue: asyncio.Queue[EventRecord | None] = asyncio.Queue()
+    is_first_turn = int(getattr(prepared.chat_session, "message_count", 0) or 0) == 0
+    expected_title = (
+        ask_service.temporary_session_title(prepared.payload.question) if is_first_turn else ""
+    )
     lock = await ask_service.acquire_ask_lock(
         session_id=str(prepared.chat_session.id), settings=settings
     )
+    if is_first_turn:
+        await ask_service.apply_temporary_session_title(
+            session_id=str(prepared.chat_session.id),
+            user_id=user_id,
+            question=prepared.payload.question,
+            db=db,
+        )
 
     async def publish(event: str, data: dict[str, Any]) -> None:
         record = await store.append(agent_run_id, event, data)
@@ -209,7 +220,6 @@ async def ask_stream(
     async def run() -> None:
         answer_published = False
         title_task: asyncio.Task[None] | None = None
-        is_first_turn = int(getattr(prepared.chat_session, "message_count", 0) or 0) == 0
         try:
             research = await agent_service.stream_research(
                 agent_run_id=agent_run_id,
@@ -267,6 +277,7 @@ async def ask_stream(
                             session_id=str(prepared.chat_session.id),
                             user_id=user_id,
                             title=title,
+                            expected_title=expected_title,
                             db=db,
                         )
                         if updated:
@@ -284,8 +295,7 @@ async def ask_stream(
                         )
 
                 title_task = asyncio.create_task(_generate_title())
-                with suppress(asyncio.CancelledError):
-                    await asyncio.shield(title_task)
+                await asyncio.shield(title_task)
             with suppress(Exception):
                 await store.mark_terminal(agent_run_id)
         except asyncio.CancelledError:

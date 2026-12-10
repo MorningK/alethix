@@ -53,9 +53,32 @@ logger = get_logger(__name__)
 _SESSION_LOCK_PERSISTENCE_BUFFER_SECONDS = 30
 
 
-def _temporary_title(question: str) -> str:
+def temporary_session_title(question: str) -> str:
     """首轮问答前的临时标题：用户原始问题前 20 字。"""
     return question.strip()[:20]
+
+
+async def apply_temporary_session_title(
+    *, session_id: str, user_id: str, question: str, db: AsyncSession
+) -> bool:
+    """仅在已取得会话锁且确认为首轮时写入临时标题；返回是否实际更新。"""
+    try:
+        result = await db.execute(
+            update(Session)
+            .where(
+                Session.id == session_id,
+                Session.user_id == user_id,
+                Session.deleted_at.is_(None),
+                Session.message_count == 0,
+            )
+            .values(title=temporary_session_title(question))
+        )
+        await db.commit()
+        return bool(getattr(result, "rowcount", 0))
+    except Exception as exc:  # noqa: BLE001
+        await db.rollback()
+        logger.warning("临时会话标题写入失败", extra=safe_extra(reason=type(exc).__name__))
+        return False
 
 
 @dataclass(frozen=True)
@@ -180,9 +203,6 @@ async def prepare_ask(
         raise ApiError(ERR_INTERNAL, "问答范围校验失败", status=500) from exc
 
     question = payload.question.strip()
-    if int(getattr(chat_session, "message_count", 0) or 0) == 0:
-        chat_session.title = _temporary_title(question)
-        await db.commit()
     history_findings: list[str] = []
     if followup:
         question, history_findings = await followup_service.build_followup_context(
@@ -221,9 +241,9 @@ async def generate_session_title(*, question: str, answer: str, settings: Settin
 
 
 async def apply_generated_session_title(
-    *, session_id: str, user_id: str, title: str, db: AsyncSession
+    *, session_id: str, user_id: str, title: str, expected_title: str, db: AsyncSession
 ) -> bool:
-    """仅首轮结果可覆盖标题；返回是否实际更新。"""
+    """仅当标题仍是首轮临时标题时覆盖；返回是否实际更新。"""
     try:
         result = await db.execute(
             update(Session)
@@ -231,7 +251,7 @@ async def apply_generated_session_title(
                 Session.id == session_id,
                 Session.user_id == user_id,
                 Session.deleted_at.is_(None),
-                Session.message_count == 2,
+                Session.title == expected_title,
             )
             .values(title=title)
         )
@@ -556,6 +576,11 @@ async def run_single_ask(
     is_first_turn = int(getattr(chat_session, "message_count", 0) or 0) == 0
 
     lock = await acquire_ask_lock(session_id=session_id, settings=s)
+    expected_title = temporary_session_title(payload.question) if is_first_turn else ""
+    if is_first_turn:
+        await apply_temporary_session_title(
+            session_id=session_id, user_id=user_id, question=payload.question, db=db
+        )
 
     try:
         if prepared.scope_ids:
@@ -600,7 +625,11 @@ async def run_single_ask(
                 )
                 if title:
                     await apply_generated_session_title(
-                        session_id=session_id, user_id=user_id, title=title, db=db
+                        session_id=session_id,
+                        user_id=user_id,
+                        title=title,
+                        expected_title=expected_title,
+                        db=db,
                     )
             observability_service.emit_agent_run_metric(
                 agent_run_id=agent_run_id,
@@ -671,7 +700,11 @@ async def run_single_ask(
             )
             if title:
                 await apply_generated_session_title(
-                    session_id=session_id, user_id=user_id, title=title, db=db
+                    session_id=session_id,
+                    user_id=user_id,
+                    title=title,
+                    expected_title=expected_title,
+                    db=db,
                 )
         observability_service.emit_agent_run_metric(
             agent_run_id=agent_run_id,
@@ -713,7 +746,9 @@ async def run_single_ask(
 
 __all__ = [
     "apply_generated_session_title",
+    "apply_temporary_session_title",
     "generate_session_title",
     "prepare_ask",
     "run_single_ask",
+    "temporary_session_title",
 ]

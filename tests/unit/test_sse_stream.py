@@ -78,12 +78,18 @@ def stream_env(monkeypatch):
     async def _apply_title(**kwargs):
         return True
 
+    async def _apply_temporary(**kwargs):
+        return True
+
     monkeypatch.setattr(ask_service, "prepare_ask", _prepare)
     monkeypatch.setattr(ask_service, "persist_research", _persist)
     monkeypatch.setattr(ask_service, "acquire_ask_lock", _acquire)
     monkeypatch.setattr(ask_service, "release_ask_lock", _release)
     monkeypatch.setattr(ask_service, "generate_session_title", _title, raising=False)
     monkeypatch.setattr(ask_service, "apply_generated_session_title", _apply_title, raising=False)
+    monkeypatch.setattr(
+        ask_service, "apply_temporary_session_title", _apply_temporary, raising=False
+    )
     sse_event_service.set_event_store(InMemorySSEEventStore(max_events=100))
 
     yield {"monkeypatch": monkeypatch, "lock_calls": lock_calls}
@@ -296,6 +302,7 @@ def test_resume_replays_original_run_without_new_research(stream_env):
     async def _seed():
         await store.append(RUN_ID, "started", {"agent_run_id": RUN_ID})
         await store.append(RUN_ID, "final_answer", {"agent_run_id": RUN_ID, "answer": "缓存答案"})
+        await store.mark_terminal(RUN_ID)
 
     asyncio.run(_seed())
 

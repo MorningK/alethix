@@ -64,6 +64,7 @@ _UUID_CITATION = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+_CHUNK_ID_CITATION_PREFIX = "chunk_id:"
 _INVALID_MARKER_NOTICE = "已移除无法核验的引用标记。"
 
 
@@ -106,12 +107,14 @@ def _round_metrics_snapshot(metrics: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sanitize_answer_markers(answer: str, valid_ids: set[str]) -> tuple[str, list[str]]:
-    """只移除 UUID 形状且不在白名单中的引用标记，保留普通方括号文本。"""
+    """移除裸 UUID 或 [chunk_id: UUID] 形状且不在白名单中的引用，保留普通方括号文本。"""
     invalid: list[str] = []
     allowed = {item.casefold() for item in valid_ids}
 
     def _replace(match: re.Match[str]) -> str:
         marker = match.group(1).strip()
+        if marker.casefold().startswith(_CHUNK_ID_CITATION_PREFIX):
+            marker = marker[len(_CHUNK_ID_CITATION_PREFIX) :].strip()
         if not _UUID_CITATION.fullmatch(marker):
             return match.group(0)
         if marker.casefold() in allowed:

@@ -24,7 +24,6 @@ from app.schemas.ask import AskRequest, AskResponse
 from app.services import (
     agent_service,
     ask_service,
-    followup_service,
     llm_service,
     retrieval_service,
 )
@@ -269,33 +268,42 @@ async def test_persist_locks_session_and_keeps_title():
     assert persisted_iteration.neighbor_chunk_count == 2
 
 
-async def test_prepare_ask_sets_temporary_title_on_first_turn(monkeypatch):
-    chat_session = Session(
-        id=SESSION_ID,
-        user_id=USER_ID,
-        title=None,
-        default_document_ids=[],
-        message_count=0,
-    )
+async def test_apply_temporary_session_title_only_when_first_turn():
+    class TitleDb:
+        def __init__(self, rowcount: int) -> None:
+            self.rowcount = rowcount
+            self.statement = ""
+            self.params: dict = {}
+            self.committed = False
 
-    async def _scope(*, payload, user_id, db):
-        return chat_session, [], {}
+        async def execute(self, stmt, params=None):
+            self.statement = str(stmt)
+            self.params = dict(stmt.compile().params)
+            return SimpleNamespace(rowcount=self.rowcount)
 
-    async def _followup(*, session_id, question, user_id, db, settings):
-        return question, []
+        async def commit(self) -> None:
+            self.committed = True
 
-    monkeypatch.setattr(ask_service, "_resolve_scope", _scope)
-    monkeypatch.setattr(followup_service, "build_followup_context", _followup)
+        async def rollback(self) -> None:
+            return None
 
     question = "这份文档提到的主要风险有哪些？后续内容不应进入标题"
-    prepared = await ask_service.prepare_ask(
-        payload=AskRequest(session_id=SESSION_ID, question=question, document_ids=[]),
-        user_id=USER_ID,
-        db=DummySession(),
+    expected_title = question.strip()[:20]
+    db = TitleDb(1)
+
+    updated = await ask_service.apply_temporary_session_title(
+        session_id=SESSION_ID, user_id=USER_ID, question=question, db=db
     )
 
-    assert prepared.question == question
-    assert chat_session.title == question[:20]
+    assert updated is True
+    assert db.committed is True
+    assert "MESSAGE_COUNT" in db.statement.upper()
+    assert expected_title in str(db.params)
+
+    skipped = await ask_service.apply_temporary_session_title(
+        session_id=SESSION_ID, user_id=USER_ID, question=question, db=TitleDb(0)
+    )
+    assert skipped is False
 
 
 async def test_generate_session_title_uses_structured_output(monkeypatch):
@@ -329,15 +337,17 @@ async def test_generate_session_title_returns_none_without_payload(monkeypatch):
     assert title is None
 
 
-async def test_apply_generated_session_title_only_updates_first_turn():
+async def test_apply_generated_session_title_uses_expected_title():
     class TitleDb:
         def __init__(self, rowcount: int) -> None:
             self.rowcount = rowcount
             self.statement = ""
+            self.params: dict = {}
             self.committed = False
 
         async def execute(self, stmt, params=None):
             self.statement = str(stmt)
+            self.params = dict(stmt.compile().params)
             return SimpleNamespace(rowcount=self.rowcount)
 
         async def commit(self) -> None:
@@ -348,16 +358,25 @@ async def test_apply_generated_session_title_only_updates_first_turn():
 
     updated_db = TitleDb(1)
     updated = await ask_service.apply_generated_session_title(
-        session_id=SESSION_ID, user_id=USER_ID, title="风险概览", db=updated_db
+        session_id=SESSION_ID,
+        user_id=USER_ID,
+        title="风险概览",
+        expected_title="临时标题",
+        db=updated_db,
     )
     assert updated is True
     assert updated_db.committed is True
     assert "SESSIONS" in updated_db.statement.upper()
-    assert "MESSAGE_COUNT" in updated_db.statement.upper()
+    assert "MESSAGE_COUNT" not in updated_db.statement.upper()
+    assert "临时标题" in str(updated_db.params)
 
     skipped_db = TitleDb(0)
     skipped = await ask_service.apply_generated_session_title(
-        session_id=SESSION_ID, user_id=USER_ID, title="风险概览", db=skipped_db
+        session_id=SESSION_ID,
+        user_id=USER_ID,
+        title="风险概览",
+        expected_title="临时标题",
+        db=skipped_db,
     )
     assert skipped is False
 

@@ -116,6 +116,7 @@ export function ChatPage() {
       if (activeSessionRef.current !== activeSessionId || turnRef.current !== turn) return;
       try {
         const refreshed = await historyRef.current.refetchHistory();
+        void queryClient.invalidateQueries({ queryKey: ['sessions'] });
         const persisted = refreshed.items.some(
           (item) => item.role === 'assistant' && item.agent_run_id === event.agent_run_id,
         );
@@ -126,7 +127,7 @@ export function ChatPage() {
         console.error('[chat] 历史刷新失败，保留当前答案', error);
       }
     },
-    [activeSessionId, settle],
+    [activeSessionId, queryClient, settle],
   );
 
   const handleSubmit = (question: string) => {

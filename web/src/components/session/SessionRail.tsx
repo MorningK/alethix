@@ -1,4 +1,4 @@
-import { useDeferredValue, useRef, useState, type UIEvent } from 'react';
+import { useDeferredValue, useEffect, useRef, useState, type UIEvent } from 'react';
 import { Alert, Button, Empty, Input, Popconfirm, Spin, Tooltip, Typography } from 'antd';
 import { MessageSquareText, Plus, Search, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -23,15 +23,30 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
   const deferredKeyword = useDeferredValue(keyword);
   const sessions = useSessions(deferredKeyword);
   const items = sessions.items;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = sessions;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
     const nearBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 200;
-    if (nearBottom && sessions.hasNextPage && !sessions.isFetchingNextPage) {
-      void sessions.fetchNextPage();
+    if (nearBottom && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
     }
   };
+
+  useEffect(() => {
+    const target = loadMoreRef.current;
+    if (!target || !hasNextPage || isFetchingNextPage) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void fetchNextPage();
+      },
+      { root: scrollRef.current, rootMargin: '200px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   const selectSession = (item: SessionSummary) => {
     setCurrentSession(item);
@@ -87,6 +102,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
           size="small"
           prefix={<Search size={14} />}
           placeholder="搜索会话标题或消息"
+          maxLength={200}
           value={keyword}
           onChange={(event) => {
             setKeyword(event.target.value);
@@ -180,6 +196,7 @@ export function SessionRail({ activeSessionId, className = '' }: SessionRailProp
             );
           })}
         </div>
+        <div ref={loadMoreRef} className="h-px" aria-hidden="true" />
 
         {sessions.isFetchingNextPage && (
           <div className="flex justify-center py-3">
