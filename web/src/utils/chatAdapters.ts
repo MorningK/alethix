@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from 'react';
+import { CopyButton, EditButton, ResearchButton } from '@/components/chat/CopyButton';
 import type { Citation } from '@/types/document';
 import type { Confidence, IterationRecord, StopReason } from '@/types/ask';
 import type { Message } from '@/types/session';
@@ -99,6 +100,47 @@ function messageToAnswer(message: Message): ChatAnswer | undefined {
   };
 }
 
+function assistantActions(
+  text: string,
+  options: { runId?: string | null; selected?: boolean; onSelectRun?: () => void } = {},
+): ReactNode {
+  const active = Boolean(options.selected);
+  const children: ReactNode[] = [];
+  if (options.runId) {
+    children.push(
+      createElement(ResearchButton, {
+        active,
+        onClick: options.onSelectRun ?? (() => undefined),
+      }),
+    );
+  }
+  if (active) {
+    children.push(createElement('span', { className: 'paper-research-active-label' }, '正在查看'));
+  }
+  children.push(createElement(CopyButton, { text, label: '复制回复' }));
+  return createElement(
+    'div',
+    {
+      className: `paper-bubble-actions paper-bubble-header-actions${
+        active ? ' paper-bubble-header-actions--active' : ''
+      }`,
+    },
+    ...children,
+  );
+}
+
+function questionActions(text: string, onEditQuestion?: (question: string) => void): ReactNode {
+  return createElement(
+    'div',
+    { className: 'paper-bubble-actions' },
+    createElement(CopyButton, { text, label: '复制提问' }),
+    createElement(EditButton, {
+      disabled: !text,
+      onClick: () => onEditQuestion?.(text),
+    }),
+  );
+}
+
 export function toBubbleItems(params: {
   history: Message[];
   currentQuestion: string | null;
@@ -108,6 +150,7 @@ export function toBubbleItems(params: {
   aborted: boolean;
   selectedRunId?: string | null;
   onSelectRun?: (runId: string, message: Message) => void;
+  onEditQuestion?: (question: string) => void;
 }): ChatBubbleItem[] {
   const {
     history,
@@ -118,6 +161,7 @@ export function toBubbleItems(params: {
     aborted,
     selectedRunId,
     onSelectRun,
+    onEditQuestion,
   } = params;
   const items: ChatBubbleItem[] = history.map((message) => {
     const runId = message.agent_run_id;
@@ -132,23 +176,21 @@ export function toBubbleItems(params: {
       className: selectableRunId
         ? `paper-chat-bubble--selectable${selectableRunId === selectedRunId ? ' paper-chat-bubble--selected' : ''}`
         : undefined,
-      header: selectableRunId
-        ? createElement(
-            'button',
-            {
-              type: 'button',
-              className: 'paper-chat-bubble-select',
-              'aria-pressed': selectableRunId === selectedRunId,
-              'aria-label': '查看该回答的调研过程',
-              onClick: (event) => {
-                event.stopPropagation();
-                onSelectRun?.(selectableRunId, message);
-              },
-            },
-            '查看调研过程',
-          )
-        : undefined,
+      header:
+        message.role === 'user'
+          ? undefined
+          : assistantActions(message.content, {
+              runId: selectableRunId,
+              selected: selectableRunId === selectedRunId,
+              onSelectRun: selectableRunId
+                ? () => onSelectRun?.(selectableRunId, message)
+                : undefined,
+            }),
       onClick: selectableRunId ? () => onSelectRun?.(selectableRunId, message) : undefined,
+      // 不要给 assistant 气泡写入 footer: undefined，否则会覆盖 role 中的引用来源 footer。
+      ...(message.role === 'user'
+        ? { footer: questionActions(message.content, onEditQuestion) }
+        : {}),
     };
   });
 
@@ -159,6 +201,7 @@ export function toBubbleItems(params: {
       placement: 'end',
       status: 'success',
       content: { text: currentQuestion },
+      footer: questionActions(currentQuestion, onEditQuestion),
     });
   }
 
@@ -169,6 +212,7 @@ export function toBubbleItems(params: {
       placement: 'start',
       status: 'success',
       content: { text: finalAnswer.answer, answer: finalAnswer },
+      header: assistantActions(finalAnswer.answer),
     });
   } else if (error || aborted) {
     items.push({

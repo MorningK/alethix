@@ -48,8 +48,16 @@ export function askStream(payload: AskRequest, handlers: StreamHandlers): AbortC
 
     async onopen(response) {
       if (!response.ok) {
-        fatal = response.status < 500;
         const text = await response.text().catch(() => '');
+        let code: string | undefined;
+        try {
+          code = (JSON.parse(text) as { code?: string }).code;
+        } catch {
+          // 非 JSON 错误体沿用原有致命错误判定
+        }
+        // 中断后立即重问可能撞上旧请求的会话锁；该错误可恢复，交给 onerror 重试。
+        const sessionBusy = response.status === 409 && code === '4094001';
+        fatal = response.status < 500 && !sessionBusy;
         throw new Error(`服务返回异常：${response.status} ${text}`);
       }
     },

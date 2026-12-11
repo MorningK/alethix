@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Alert, Tag, Typography } from 'antd';
 import { XMarkdown } from '@ant-design/x-markdown';
-import type { MarkedExtension } from 'marked';
 import { CitationDetailModal } from './CitationDetailModal';
 import { CitationRef } from './CitationRef';
 import type { ChatAnswer } from '@/utils/chatAdapters';
-import { createCitationMarkdownExtension, SAFE_HTML_BREAK_CONFIG } from '@/utils/citationMarkdown';
+import { CITATION_DOMPURIFY_CONFIG, createAnswerMarkdownConfig } from '@/utils/citationMarkdown';
 import { formatDurationAsMinutesSeconds, formatTokenCount } from '@/utils/format';
 import { CONFIDENCE_COLOR, CONFIDENCE_LABEL, stopReasonMeta } from '@/utils/stopReason';
 
@@ -14,24 +13,16 @@ interface AnswerPanelProps {
 }
 
 const MARKDOWN_COMPONENTS = { 'citation-ref': CitationRef };
-const DOMPURIFY_CONFIG = { ADD_TAGS: ['citation-ref'], ADD_ATTR: ['citation-index'] };
 
 /** 最终答案内容：Markdown 正文 + 置信度与终止原因。 */
 export function AnswerPanel({ answer }: AnswerPanelProps) {
   const meta = stopReasonMeta(answer.stop_reason);
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
 
-  const citationExtension = useMemo(() => {
-    const citation = createCitationMarkdownExtension(answer.citations);
-    return {
-      ...citation,
-      ...SAFE_HTML_BREAK_CONFIG,
-      renderer: {
-        ...citation.renderer,
-        ...SAFE_HTML_BREAK_CONFIG.renderer,
-      },
-    } as MarkedExtension;
-  }, [answer.citations]);
+  const citationExtension = useMemo(
+    () => createAnswerMarkdownConfig(answer.citations),
+    [answer.citations],
+  );
   const markdownComponentsProps = useMemo(
     () => ({
       'citation-ref': {
@@ -80,7 +71,7 @@ export function AnswerPanel({ answer }: AnswerPanelProps) {
         config={citationExtension}
         components={MARKDOWN_COMPONENTS}
         componentsProps={markdownComponentsProps}
-        dompurifyConfig={DOMPURIFY_CONFIG}
+        dompurifyConfig={CITATION_DOMPURIFY_CONFIG}
         openLinksInNewTab
         escapeRawHtml
       />
