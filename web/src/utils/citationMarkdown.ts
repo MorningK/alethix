@@ -18,6 +18,24 @@ export const SAFE_HTML_BREAK_CONFIG: MarkedExtension = {
 };
 
 /** 将回答正文中的 chunk_id 标记转换为安全的数字引用标号。 */
+export const CITATION_DOMPURIFY_CONFIG = {
+  ADD_TAGS: ['citation-ref'],
+  ADD_ATTR: ['citation-index'],
+};
+
+/** 答案正文统一的 Markdown 渲染配置，供回答面板与分享预览复用。 */
+export function createAnswerMarkdownConfig(citations: Citation[]): MarkedExtension {
+  const citation = createCitationMarkdownExtension(citations);
+  return {
+    ...citation,
+    ...SAFE_HTML_BREAK_CONFIG,
+    renderer: {
+      ...citation.renderer,
+      ...SAFE_HTML_BREAK_CONFIG.renderer,
+    },
+  } as MarkedExtension;
+}
+
 export function createCitationMarkdownExtension(citations: Citation[]): MarkedExtension {
   const indexByChunkId = new Map(citations.map((citation, index) => [citation.chunk_id, index]));
 

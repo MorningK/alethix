@@ -31,3 +31,20 @@ export async function listMessages(
   });
   return data;
 }
+
+/** 拉取会话全量历史（导出分享用）：后端单页上限 100，按 total 逐页取完。 */
+export async function listAllMessages(sessionId: string): Promise<Message[]> {
+  const pageSize = 100;
+  const items: Message[] = [];
+  let page = 1;
+  let hasMore = true;
+
+  while (hasMore) {
+    const result = await listMessages(sessionId, { page, page_size: pageSize });
+    items.push(...result.items);
+    hasMore = result.items.length > 0 && items.length < result.total;
+    page += 1;
+  }
+
+  return items;
+}
