@@ -19,6 +19,7 @@ StopReason = Literal[
     "low_relevance",
     "budget_exceeded",
     "internal_error",
+    "cancelled",
 ]
 
 AgentStatus = Literal[

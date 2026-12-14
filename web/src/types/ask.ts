@@ -8,7 +8,8 @@ export type StopReason =
   | 'no_new_evidence'
   | 'low_relevance'
   | 'budget_exceeded'
-  | 'internal_error';
+  | 'internal_error'
+  | 'cancelled';
 
 export type Confidence = 'high' | 'medium' | 'low';
 
@@ -48,4 +49,10 @@ export interface AskResponse {
   token_used?: number;
   iterations: IterationRecord[];
   citations: Citation[];
+}
+
+/** 取消问答响应，对应 API-7b */
+export interface CancelAskResponse {
+  agent_run_id: string;
+  status: 'cancelling';
 }

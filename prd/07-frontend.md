@@ -641,7 +641,8 @@ export type StopReason =
   | 'no_new_evidence'
   | 'low_relevance'
   | 'budget_exceeded'
-  | 'internal_error';
+  | 'internal_error'
+  | 'cancelled';
 
 export type Confidence = 'high' | 'medium' | 'low';
 

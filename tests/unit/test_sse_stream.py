@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -23,6 +24,32 @@ SESSION_ID = "7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f"
 RUN_ID = "c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f"
 HEADERS = {"X-User-Id": USER_ID}
 PAYLOAD = {"session_id": SESSION_ID, "question": "主要风险有哪些？", "document_ids": []}
+
+
+class FakeCancelService:
+    def __init__(self):
+        self.requested = False
+        self.registered: list[str] = []
+        self.unregistered: list[str] = []
+        self.cleared: list[str] = []
+
+    async def is_requested(self, agent_run_id: str) -> bool:
+        return self.requested
+
+    async def request_cancel(self, agent_run_id: str) -> None:
+        self.requested = True
+
+    def register_task(self, agent_run_id: str, task) -> None:
+        self.registered.append(agent_run_id)
+
+    def unregister_task(self, agent_run_id: str) -> None:
+        self.unregistered.append(agent_run_id)
+
+    def is_cancelling(self, agent_run_id: str) -> bool:
+        return False
+
+    async def clear_request(self, agent_run_id: str) -> None:
+        self.cleared.append(agent_run_id)
 
 
 class DummyDb:
@@ -91,8 +118,20 @@ def stream_env(monkeypatch):
         ask_service, "apply_temporary_session_title", _apply_temporary, raising=False
     )
     sse_event_service.set_event_store(InMemorySSEEventStore(max_events=100))
+    cancel_service = FakeCancelService()
+    monkeypatch.setattr(ask_api, "get_cancel_service", lambda: cancel_service)
 
-    yield {"monkeypatch": monkeypatch, "lock_calls": lock_calls}
+    @asynccontextmanager
+    async def _session_scope():
+        yield DummyDb()
+
+    monkeypatch.setattr(ask_api.postgres_db, "session_scope", _session_scope)
+
+    yield {
+        "monkeypatch": monkeypatch,
+        "lock_calls": lock_calls,
+        "cancel_service": cancel_service,
+    }
 
     app.dependency_overrides.clear()
     sse_event_service.set_event_store(None)
@@ -162,6 +201,33 @@ def test_stream_emits_full_event_sequence(stream_env):
     assert "id: 1" in body
     assert "event: error" not in body
     assert [name for name, _ in stream_env["lock_calls"]] == ["acquire", "release", "release"]
+    cancel_service = stream_env["cancel_service"]
+    assert len(cancel_service.registered) == 1
+    assert cancel_service.unregistered == cancel_service.registered
+    assert cancel_service.cleared == cancel_service.registered
+
+
+def test_cancelled_run_records_explicit_reason(stream_env):
+    monkeypatch = stream_env["monkeypatch"]
+    cancel_service = stream_env["cancel_service"]
+
+    async def _cancel_stream(**kwargs):
+        cancel_service.requested = True
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(agent_service, "stream_research", _cancel_stream)
+    marked: list[dict] = []
+
+    async def _mark(**kwargs):
+        marked.append(kwargs)
+
+    monkeypatch.setattr(ask_service, "mark_run_failed", _mark)
+
+    response = TestClient(app).post("/api/v1/ask/stream", headers=HEADERS, json=PAYLOAD)
+
+    assert response.status_code == 200
+    assert marked
+    assert marked[0]["stop_reason"] == "cancelled"
 
 
 def test_title_generation_failure_does_not_emit_error(stream_env):

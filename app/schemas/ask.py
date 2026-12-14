@@ -20,6 +20,7 @@ StopReason = Literal[
     "low_relevance",
     "budget_exceeded",
     "internal_error",
+    "cancelled",
 ]
 
 Confidence = Literal["high", "medium", "low"]
@@ -65,3 +66,10 @@ class AskResponse(BaseModel):
     token_used: int | None = None
     iterations: list[IterationRecord] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
+
+
+class CancelAskResponse(BaseModel):
+    """取消问答运行的响应。"""
+
+    agent_run_id: str
+    status: Literal["cancelling"]

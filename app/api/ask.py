@@ -21,14 +21,18 @@ from sqlalchemy import select
 from app.api.deps import CurrentUserId, DbSession, SettingsDep
 from app.core.errors import (
     ERR_AGENT_FAILED,
+    ERR_ASK_RUN_NOT_CANCELLABLE,
+    ERR_ASK_RUN_NOT_FOUND,
     ERR_SESSION_NOT_FOUND,
     ERR_SESSION_PARAM,
     ApiError,
 )
 from app.core.logging import get_logger, safe_extra, trace_id_var
+from app.db import postgres as postgres_db
 from app.models.agent import AgentRun
-from app.schemas.ask import AskRequest, AskResponse
+from app.schemas.ask import AskRequest, AskResponse, CancelAskResponse
 from app.services import agent_service, ask_service, observability_service, sse_event_service
+from app.services.run_cancel_service import get_cancel_service
 from app.services.sse_event_service import EventRecord
 
 router = APIRouter(tags=["ask"])
@@ -137,6 +141,39 @@ async def ask(
     )
 
 
+@router.post("/ask/{agent_run_id}/cancel", response_model=CancelAskResponse)
+async def cancel_ask(
+    agent_run_id: str,
+    user_id: CurrentUserId = None,  # type: ignore[assignment]
+    db: DbSession = None,  # type: ignore[assignment]
+) -> CancelAskResponse:
+    """主动取消正在运行的流式问答；取消信号可跨 worker 传递（API-7b）。"""
+    try:
+        uuid.UUID(agent_run_id)
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ApiError(ERR_SESSION_PARAM, "agent_run_id 不是合法 UUID", status=400) from exc
+
+    result = await db.execute(
+        select(AgentRun).where(AgentRun.id == agent_run_id, AgentRun.user_id == user_id)
+    )
+    run = result.scalar_one_or_none()
+    if run is None:
+        raise ApiError(ERR_ASK_RUN_NOT_FOUND, "调研运行不存在或无权访问", status=404)
+    if run.status != "running":
+        raise ApiError(ERR_ASK_RUN_NOT_CANCELLABLE, "该调研已结束，无法取消", status=409)
+
+    await get_cancel_service().request_cancel(agent_run_id)
+    # 立即落库，不依赖 SSE 连接在取消后被中断时任务还能完成清理。
+    async with postgres_db.session_scope() as cancel_db:
+        await ask_service.mark_run_failed(
+            agent_run_id=agent_run_id,
+            user_id=user_id,
+            db=cancel_db,
+            stop_reason="cancelled",
+        )
+    return CancelAskResponse(agent_run_id=agent_run_id, status="cancelling")
+
+
 @router.post("/ask/stream")
 async def ask_stream(
     payload: AskRequest,
@@ -176,15 +213,15 @@ async def ask_stream(
         )
 
     agent_run_id = str(uuid.uuid4())
+    # 提前固化 session_id：取消清理阶段 DB session 可能已关闭，不能懒加载 ORM 属性。
+    session_id = str(prepared.chat_session.id)
     await store.clear(agent_run_id)
     queue: asyncio.Queue[EventRecord | None] = asyncio.Queue()
     is_first_turn = int(getattr(prepared.chat_session, "message_count", 0) or 0) == 0
     expected_title = (
         ask_service.temporary_session_title(prepared.payload.question) if is_first_turn else ""
     )
-    lock = await ask_service.acquire_ask_lock(
-        session_id=str(prepared.chat_session.id), settings=settings
-    )
+    lock = await ask_service.acquire_ask_lock(session_id=session_id, settings=settings)
 
     async def publish(event: str, data: dict[str, Any]) -> None:
         record = await store.append(agent_run_id, event, data)
@@ -193,7 +230,7 @@ async def ask_stream(
     try:
         if is_first_turn:
             await ask_service.apply_temporary_session_title(
-                session_id=str(prepared.chat_session.id),
+                session_id=session_id,
                 user_id=user_id,
                 question=prepared.payload.question,
                 db=db,
@@ -208,23 +245,26 @@ async def ask_stream(
             "started",
             {
                 "agent_run_id": agent_run_id,
-                "session_id": prepared.chat_session.id,
+                "session_id": session_id,
                 "question": prepared.question,
                 "max_iterations": payload.max_iterations,
             },
         )
     except (Exception, asyncio.CancelledError):
-        await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
+        await ask_service.release_ask_lock(session_id=session_id, lock=lock)
         raise
 
     async def run() -> None:
         answer_published = False
         title_task: asyncio.Task[None] | None = None
         try:
+            # 取消可能早于任务启动到达；先检查持久标记再进入调研。
+            if await get_cancel_service().is_requested(agent_run_id):
+                raise asyncio.CancelledError
             research = await agent_service.stream_research(
                 agent_run_id=agent_run_id,
                 question=prepared.question,
-                session_id=str(prepared.chat_session.id),
+                session_id=session_id,
                 user_id=user_id,
                 document_ids=prepared.scope_ids,
                 filename_map=prepared.filename_map,
@@ -272,7 +312,7 @@ async def ask_stream(
                         if not title:
                             return
                         updated = await ask_service.apply_generated_session_title(
-                            session_id=str(prepared.chat_session.id),
+                            session_id=session_id,
                             user_id=user_id,
                             title=title,
                             expected_title=expected_title,
@@ -282,7 +322,7 @@ async def ask_stream(
                             await publish(
                                 "session_title",
                                 {
-                                    "session_id": str(prepared.chat_session.id),
+                                    "session_id": session_id,
                                     "title": title,
                                 },
                             )
@@ -293,7 +333,7 @@ async def ask_stream(
                         )
 
                 title_task = asyncio.create_task(_generate_title())
-            await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
+            await ask_service.release_ask_lock(session_id=session_id, lock=lock)
             if title_task is not None:
                 await asyncio.shield(title_task)
             with suppress(Exception):
@@ -302,10 +342,16 @@ async def ask_stream(
             if not answer_published:
                 logger.info("流式问答已取消", extra=safe_extra(agent_run_id=agent_run_id))
                 _emit_cancelled_run_metric(agent_run_id)
+                explicitly_cancelled = await get_cancel_service().is_requested(agent_run_id)
+                # SSE 断连可能已关闭请求级 db session；取消落库必须使用独立会话。
                 with suppress(Exception):
-                    await ask_service.mark_run_failed(
-                        agent_run_id=agent_run_id, user_id=user_id, db=db, stop_reason=None
-                    )
+                    async with postgres_db.session_scope() as cancel_db:
+                        await ask_service.mark_run_failed(
+                            agent_run_id=agent_run_id,
+                            user_id=user_id,
+                            db=cancel_db,
+                            stop_reason="cancelled" if explicitly_cancelled else None,
+                        )
                 with suppress(Exception):
                     await store.mark_terminal(agent_run_id)
                 raise
@@ -362,6 +408,8 @@ async def ask_stream(
             await queue.put(None)
 
     task = asyncio.create_task(run())
+    cancel_service = get_cancel_service()
+    cancel_service.register_task(agent_run_id, task)
 
     async def events():
         last_emitted_id = 0
@@ -374,6 +422,9 @@ async def ask_stream(
                         queue.get(), timeout=settings.sse_heartbeat_seconds
                     )
                 except TimeoutError:
+                    # Pub/Sub 丢失时的兜底：心跳周期检查持久取消标记。
+                    if await cancel_service.is_requested(agent_run_id) and not task.done():
+                        task.cancel()
                     yield ": ping\n\n"
                     continue
                 if record is None:
@@ -383,11 +434,13 @@ async def ask_stream(
                 yield sse_event_service.format_event(record)
                 last_emitted_id = int(record["id"])
         finally:
-            if not task.done():
+            if not task.done() and not cancel_service.is_cancelling(agent_run_id):
                 task.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await task
-            await ask_service.release_ask_lock(session_id=str(prepared.chat_session.id), lock=lock)
+            cancel_service.unregister_task(agent_run_id)
+            await cancel_service.clear_request(agent_run_id)
+            await ask_service.release_ask_lock(session_id=session_id, lock=lock)
 
     return StreamingResponse(
         events(),

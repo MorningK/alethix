@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { cancelAsk } from '@/api/ask';
 import { askStream } from '@/api/sse';
 import type { AskRequest } from '@/types/ask';
 import type {
@@ -31,6 +32,7 @@ interface AskStreamCallbacks {
 export function useAskStream() {
   const controllerRef = useRef<AbortController | null>(null);
   const lastEventIdRef = useRef<number | null>(null);
+  const agentRunIdRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const [state, setState] = useState<StreamState>({
     timeline: [],
@@ -43,6 +45,14 @@ export function useAskStream() {
 
   const stop = useCallback(() => {
     generationRef.current += 1;
+    const agentRunId = agentRunIdRef.current;
+    agentRunIdRef.current = null;
+    if (agentRunId) {
+      // 主动通知后端即时取消并释放会话锁；失败也照常本地中断，不阻塞 UI。
+      void cancelAsk(agentRunId).catch((error: unknown) => {
+        console.warn('[ask] 取消请求失败', error);
+      });
+    }
     controllerRef.current?.abort();
     controllerRef.current = null;
     setState((prev) => ({ ...prev, running: false, aborted: true }));
@@ -53,6 +63,7 @@ export function useAskStream() {
     const generation = generationRef.current;
     controllerRef.current?.abort();
     lastEventIdRef.current = null;
+    agentRunIdRef.current = null;
     setState({
       timeline: [],
       running: true,
@@ -68,6 +79,7 @@ export function useAskStream() {
         if (eventId) lastEventIdRef.current = eventId;
 
         if (event.type === 'started') {
+          agentRunIdRef.current = event.agent_run_id;
           callbacks.onStarted?.(event);
           return;
         }
@@ -154,6 +166,7 @@ export function useAskStream() {
     controllerRef.current?.abort();
     controllerRef.current = null;
     lastEventIdRef.current = null;
+    agentRunIdRef.current = null;
     setState({
       timeline: [],
       running: false,

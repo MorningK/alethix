@@ -164,6 +164,7 @@
 | [API-11](#api-11-get-documentsdocument_idchunkschunk_id) | GET | `/documents/{document_id}/chunks/{chunk_id}` | 完整切片详情 | FR-9 |
 | [API-6](#api-6-post-ask) | POST | `/ask` | 同步智能问答 | FR-5 ~ FR-11 |
 | [API-7](#api-7-post-askstream) | POST | `/ask/stream` | 流式智能问答（SSE） | FR-9 |
+| [API-7b](#api-7b-post-askagent_run_idcancel) | POST | `/ask/{agent_run_id}/cancel` | 主动取消流式问答 | FR-9 |
 | [API-8](#api-8-get-sessionssession_idmessages) | GET | `/sessions/{session_id}/messages` | 会话历史 | FR-10 |
 | [API-9](#api-9-get-sessions) | GET | `/sessions` | 会话列表 | FR-4 |
 | [API-10](#api-10-delete-sessionssession_id) | DELETE | `/sessions/{session_id}` | 软删会话 | FR-4 |
@@ -573,6 +574,25 @@ X-Accel-Buffering: no
 完整事件契约见 [§4](#4-sse-事件契约)。
 
 **错误码**：与 API-6 一致。注意：**业务校验失败在进入流之前返回**，不会以 SSE 形式返回；只有执行过程中的异常才推送 `error` 事件。
+
+---
+
+### API-7b POST /ask/{agent_run_id}/cancel
+
+主动取消正在运行的流式问答。取消信号经 Redis 广播到运行任务所在 worker，运行记录写 `status=failed`、`stop_reason=cancelled`。
+
+```http
+POST /ask/stream-running-run-id/cancel
+X-User-Id: <user-id>
+```
+
+**响应 200**
+
+```json
+{ "agent_run_id": "...", "status": "cancelling" }
+```
+
+**错误码**：`4004001` 非法 run_id；`4043001` 运行不存在或无权访问；`4093006` 运行已结束。
 
 ---
 

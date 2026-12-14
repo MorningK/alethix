@@ -33,6 +33,7 @@ _STOP_REASONS = (
     "low_relevance",
     "budget_exceeded",
     "internal_error",
+    "cancelled",
 )
 
 
@@ -48,7 +49,7 @@ class AgentRun(Base):
         CheckConstraint(
             "stop_reason IS NULL OR stop_reason IN "
             "('sufficient','max_iterations_reached','no_new_queries',"
-            "'no_new_evidence','low_relevance','budget_exceeded','internal_error')",
+            "'no_new_evidence','low_relevance','budget_exceeded','internal_error','cancelled')",
             name="ck_agent_runs_stop_reason",
         ),
     )

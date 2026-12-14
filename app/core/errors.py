@@ -24,6 +24,8 @@ ERR_ASK_DOC_NOT_READY = "4003002"  # document_ids 含未处理完成的文档
 ERR_ASK_TOO_MANY_DOCS = "4003003"  # 指定文档数超过 20
 ERR_ASK_BAD_MAX_ITER = "4003004"  # max_iterations 超出 1~10
 ERR_ASK_BAD_QUESTION = "4003005"  # question 为空或超长
+ERR_ASK_RUN_NOT_FOUND = "4043001"  # 运行不存在或无权访问
+ERR_ASK_RUN_NOT_CANCELLABLE = "4093006"  # 运行已结束，无法取消
 
 ERR_SESSION_PARAM = "4004001"  # 会话参数校验失败
 
