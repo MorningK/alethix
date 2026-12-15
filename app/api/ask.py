@@ -149,7 +149,8 @@ async def cancel_ask(
 ) -> CancelAskResponse:
     """主动取消正在运行的流式问答；取消信号可跨 worker 传递（API-7b）。"""
     try:
-        uuid.UUID(agent_run_id)
+        # 归一化后用于 DB 查询、取消信号、落库与响应，确保与任务注册 key 一致。
+        agent_run_id = str(uuid.UUID(agent_run_id))
     except (ValueError, AttributeError, TypeError) as exc:
         raise ApiError(ERR_SESSION_PARAM, "agent_run_id 不是合法 UUID", status=400) from exc
 
@@ -423,8 +424,8 @@ async def ask_stream(
                     )
                 except TimeoutError:
                     # Pub/Sub 丢失时的兜底：心跳周期检查持久取消标记。
-                    if await cancel_service.is_requested(agent_run_id) and not task.done():
-                        task.cancel()
+                    if await cancel_service.is_requested(agent_run_id):
+                        cancel_service.cancel_local(agent_run_id)
                     yield ": ping\n\n"
                     continue
                 if record is None:

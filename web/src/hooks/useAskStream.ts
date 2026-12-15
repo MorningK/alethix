@@ -46,16 +46,24 @@ export function useAskStream() {
   const stop = useCallback(() => {
     generationRef.current += 1;
     const agentRunId = agentRunIdRef.current;
+    const controller = controllerRef.current;
     agentRunIdRef.current = null;
-    if (agentRunId) {
-      // 主动通知后端即时取消并释放会话锁；失败也照常本地中断，不阻塞 UI。
-      void cancelAsk(agentRunId).catch((error: unknown) => {
-        console.warn('[ask] 取消请求失败', error);
-      });
-    }
-    controllerRef.current?.abort();
     controllerRef.current = null;
+
+    // UI 立即响应，不等待取消请求完成。
     setState((prev) => ({ ...prev, running: false, aborted: true }));
+
+    const abortStream = () => controller?.abort();
+    if (!agentRunId) {
+      abortStream();
+      return;
+    }
+    // 先让后端落库 cancelled 并释放锁，再断开 SSE；失败时仍中断连接兜底。
+    void cancelAsk(agentRunId)
+      .catch((error: unknown) => {
+        console.warn('[ask] 取消请求失败', error);
+      })
+      .finally(abortStream);
   }, []);
 
   const start = useCallback((payload: AskRequest, callbacks: AskStreamCallbacks = {}) => {

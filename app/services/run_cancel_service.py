@@ -22,7 +22,6 @@ class RunCancelService:
 
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task[Any]] = {}
-        self._local_requests: set[str] = set()
         self._cancelling: set[str] = set()
         self._listener_task: asyncio.Task[None] | None = None
         self._degraded = False
@@ -50,8 +49,8 @@ class RunCancelService:
         return agent_run_id in self._cancelling
 
     async def request_cancel(self, agent_run_id: str) -> None:
-        """写入取消标记并广播；同时立即取消本进程任务。"""
-        self._local_requests.add(agent_run_id)
+        """立即取消本进程任务，再写取消标记并广播给远端 worker。"""
+        self.cancel_local(agent_run_id)
         try:
             client = redis_db.get_redis()
             await client.set(redis_db.key_cancel_request(agent_run_id), "1", ex=self._ttl_seconds)
@@ -63,10 +62,9 @@ class RunCancelService:
                     extra=safe_extra(reason=type(exc).__name__),
                 )
             self._degraded = True
-        self.cancel_local(agent_run_id)
 
     async def is_requested(self, agent_run_id: str) -> bool:
-        if agent_run_id in self._local_requests:
+        if agent_run_id in self._cancelling:
             return True
         if self._degraded:
             return False
@@ -83,7 +81,6 @@ class RunCancelService:
         return bool(exists)
 
     async def clear_request(self, agent_run_id: str) -> None:
-        self._local_requests.discard(agent_run_id)
         self._cancelling.discard(agent_run_id)
         if self._degraded:
             return

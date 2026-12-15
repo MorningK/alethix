@@ -51,7 +51,9 @@ export function askStream(payload: AskRequest, handlers: StreamHandlers): AbortC
         const text = await response.text().catch(() => '');
         let code: string | undefined;
         try {
-          code = (JSON.parse(text) as { code?: string }).code;
+          const body = JSON.parse(text) as { error?: { code?: string }; code?: string };
+          // 后端统一错误体为 { error: { code, ... } }，兼容旧顶层 code。
+          code = body.error?.code ?? body.code;
         } catch {
           // 非 JSON 错误体沿用原有致命错误判定
         }

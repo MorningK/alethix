@@ -13,6 +13,7 @@ from app.api import ask as ask_api
 from app.db import redis as redis_db
 from app.db.postgres import get_session
 from app.main import app
+from app.services import ask_service
 from app.services.run_cancel_service import RunCancelService
 
 USER_ID = "9f2c1a8e-3b4d-4f6a-8c21-0e5d7a9b1c34"
@@ -66,6 +67,14 @@ def cancel_client(monkeypatch):
         yield DummyDb(state)
 
     monkeypatch.setattr(ask_api.postgres_db, "session_scope", _session_scope)
+
+    marked: list[dict] = []
+
+    async def _mark(**kwargs):
+        marked.append(kwargs)
+
+    monkeypatch.setattr(ask_service, "mark_run_failed", _mark)
+    state["marked"] = marked
     yield TestClient(app), state, service
     app.dependency_overrides.clear()
 
@@ -101,11 +110,23 @@ def test_cancel_rejects_finished_run(cancel_client):
 
 
 def test_cancel_running_returns_accepted(cancel_client):
-    http, _, service = cancel_client
+    http, state, service = cancel_client
     response = http.post(f"/api/v1/ask/{RUN_ID}/cancel", headers=HEADERS)
     assert response.status_code == 200
     assert response.json() == {"agent_run_id": RUN_ID, "status": "cancelling"}
     assert service.requested == [RUN_ID]
+    assert state["marked"][0]["agent_run_id"] == RUN_ID
+    assert state["marked"][0]["stop_reason"] == "cancelled"
+
+
+def test_cancel_normalizes_uppercase_run_id(cancel_client):
+    http, state, service = cancel_client
+    response = http.post(f"/api/v1/ask/{RUN_ID.upper()}/cancel", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["agent_run_id"] == RUN_ID
+    assert service.requested == [RUN_ID]
+    assert state["marked"][0]["agent_run_id"] == RUN_ID
+    assert state["marked"][0]["stop_reason"] == "cancelled"
 
 
 class FakePubSub:
@@ -132,8 +153,11 @@ class FakeRedis:
     def __init__(self):
         self.flags: dict[str, str] = {}
         self.subscribers: list[asyncio.Queue[str]] = []
+        self.set_gate: asyncio.Event | None = None
 
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
+        if self.set_gate is not None:
+            await self.set_gate.wait()
         self.flags[key] = value
 
     async def exists(self, key: str) -> int:
@@ -171,6 +195,14 @@ async def test_cancel_signal_reaches_task_on_another_worker(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 1)
         assert await owner.is_requested(RUN_ID)
+        # 请求方 worker 未持有任务，不应留下本地显式取消状态。
+        assert requester.is_cancelling(RUN_ID) is False
+
+        async def _fail_exists(key: str) -> int:
+            raise RuntimeError("redis unavailable")
+
+        monkeypatch.setattr(hub, "exists", _fail_exists)
+        assert await owner.is_requested(RUN_ID)
     finally:
         gate.set()
         for listener in listeners:
@@ -196,6 +228,31 @@ async def test_cancel_local_is_idempotent():
             await asyncio.wait_for(task, 1)
     finally:
         gate.set()
+
+
+@pytest.mark.asyncio
+async def test_cancel_local_happens_before_redis_io(monkeypatch):
+    hub = FakeRedis()
+    hub.set_gate = asyncio.Event()
+    monkeypatch.setattr(redis_db, "get_redis", lambda: hub)
+
+    service = RunCancelService()
+    gate = asyncio.Event()
+
+    async def _long_run() -> None:
+        await gate.wait()
+
+    task = asyncio.create_task(_long_run())
+    service.register_task(RUN_ID, task)
+    request_task = asyncio.create_task(service.request_cancel(RUN_ID))
+    try:
+        # Redis SET 仍被阻塞时，本地任务应已被取消。
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 1)
+    finally:
+        gate.set()
+        hub.set_gate.set()
+        await request_task
 
 
 @pytest.mark.asyncio

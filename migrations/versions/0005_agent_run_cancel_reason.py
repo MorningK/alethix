@@ -41,4 +41,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # cancelled 是新枚举引入的值；旧 CHECK 不接受它。
+    # 归一为 NULL：保留 failed 状态与其他历史原因，避免污染错误指标。
+    op.execute("UPDATE agent_runs SET stop_reason = NULL WHERE stop_reason = 'cancelled'")
     _recreate_constraint(_OLD)
