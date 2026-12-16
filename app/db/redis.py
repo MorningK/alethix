@@ -110,6 +110,14 @@ def key_sse_terminal(agent_run_id: str) -> str:
     return f"ask:events:{agent_run_id}:terminal"
 
 
+CANCEL_CHANNEL = "ask:cancel"
+
+
+def key_cancel_request(agent_run_id: str) -> str:
+    """问答取消标记；带 TTL，避免长期残留。"""
+    return f"ask:cancel:{agent_run_id}"
+
+
 # ---------------- 任务队列（M1 文档入库） ----------------
 def key_ingest_queue() -> str:
     return "queue:ingest"

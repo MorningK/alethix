@@ -44,6 +44,11 @@ export const STOP_REASON_META: Record<StopReason, StopReasonMeta> = {
     description: '调研过程中发生异常，请稍后重试；当前结论仅供参考。',
     tone: 'error',
   },
+  cancelled: {
+    label: '已取消',
+    description: '本次调研已被主动取消，未生成完整答案；可重新提问继续调研。',
+    tone: 'warning',
+  },
 };
 
 export const CONFIDENCE_LABEL: Record<Confidence, string> = {

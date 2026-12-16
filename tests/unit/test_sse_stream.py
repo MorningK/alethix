@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api import ask as ask_api  # noqa: F401  # 确保路由模块已加载
+from app.api.deps import get_settings_dep
+from app.core.config import get_settings
 from app.core.errors import ERR_ASK_BAD_QUESTION, ERR_SESSION_BUSY, ApiError
 from app.db.postgres import get_session
 from app.main import app
@@ -23,6 +26,48 @@ SESSION_ID = "7d4e5f60-8a9b-4c1d-2e3f-4a5b6c7d8e9f"
 RUN_ID = "c5d6e7f8-9a0b-4c1d-2e3f-4a5b6c7d8e9f"
 HEADERS = {"X-User-Id": USER_ID}
 PAYLOAD = {"session_id": SESSION_ID, "question": "主要风险有哪些？", "document_ids": []}
+
+
+class FakeCancelService:
+    def __init__(self):
+        self.requested = False
+        self._cancelling: set[str] = set()
+        self.tasks: dict = {}
+        self.registered: list[str] = []
+        self.unregistered: list[str] = []
+        self.cleared: list[str] = []
+        self.cancel_calls: list[str] = []
+
+    async def is_requested(self, agent_run_id: str) -> bool:
+        return self.requested or agent_run_id in self._cancelling
+
+    async def request_cancel(self, agent_run_id: str) -> None:
+        self.requested = True
+        self._cancelling.add(agent_run_id)
+
+    def register_task(self, agent_run_id: str, task) -> None:
+        self.tasks[agent_run_id] = task
+        self.registered.append(agent_run_id)
+
+    def unregister_task(self, agent_run_id: str) -> None:
+        self.tasks.pop(agent_run_id, None)
+        self.unregistered.append(agent_run_id)
+
+    def cancel_local(self, agent_run_id: str) -> bool:
+        self.cancel_calls.append(agent_run_id)
+        self._cancelling.add(agent_run_id)
+        task = self.tasks.get(agent_run_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
+
+    def is_cancelling(self, agent_run_id: str) -> bool:
+        return agent_run_id in self._cancelling
+
+    async def clear_request(self, agent_run_id: str) -> None:
+        self.cleared.append(agent_run_id)
+        self._cancelling.discard(agent_run_id)
 
 
 class DummyDb:
@@ -91,8 +136,20 @@ def stream_env(monkeypatch):
         ask_service, "apply_temporary_session_title", _apply_temporary, raising=False
     )
     sse_event_service.set_event_store(InMemorySSEEventStore(max_events=100))
+    cancel_service = FakeCancelService()
+    monkeypatch.setattr(ask_api, "get_cancel_service", lambda: cancel_service)
 
-    yield {"monkeypatch": monkeypatch, "lock_calls": lock_calls}
+    @asynccontextmanager
+    async def _session_scope():
+        yield DummyDb()
+
+    monkeypatch.setattr(ask_api.postgres_db, "session_scope", _session_scope)
+
+    yield {
+        "monkeypatch": monkeypatch,
+        "lock_calls": lock_calls,
+        "cancel_service": cancel_service,
+    }
 
     app.dependency_overrides.clear()
     sse_event_service.set_event_store(None)
@@ -162,6 +219,63 @@ def test_stream_emits_full_event_sequence(stream_env):
     assert "id: 1" in body
     assert "event: error" not in body
     assert [name for name, _ in stream_env["lock_calls"]] == ["acquire", "release", "release"]
+    cancel_service = stream_env["cancel_service"]
+    assert len(cancel_service.registered) == 1
+    assert cancel_service.unregistered == cancel_service.registered
+    assert cancel_service.cleared == cancel_service.registered
+
+
+def test_cancelled_run_records_explicit_reason(stream_env):
+    monkeypatch = stream_env["monkeypatch"]
+    cancel_service = stream_env["cancel_service"]
+
+    async def _cancel_stream(**kwargs):
+        cancel_service.requested = True
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(agent_service, "stream_research", _cancel_stream)
+    marked: list[dict] = []
+
+    async def _mark(**kwargs):
+        marked.append(kwargs)
+
+    monkeypatch.setattr(ask_service, "mark_run_failed", _mark)
+
+    response = TestClient(app).post("/api/v1/ask/stream", headers=HEADERS, json=PAYLOAD)
+
+    assert response.status_code == 200
+    assert marked
+    assert marked[0]["stop_reason"] == "cancelled"
+
+
+def test_heartbeat_cancellation_uses_idempotent_cancel_local(stream_env):
+    monkeypatch = stream_env["monkeypatch"]
+    cancel_service = stream_env["cancel_service"]
+    fast_settings = get_settings().model_copy(update={"sse_heartbeat_seconds": 0.01})
+
+    async def _settings():
+        yield fast_settings
+
+    app.dependency_overrides[get_settings_dep] = _settings
+
+    async def _blocked_stream(**kwargs):
+        async def _request_cancel():
+            await asyncio.sleep(0.05)
+            cancel_service.requested = True
+
+        marker = asyncio.create_task(_request_cancel())
+        try:
+            await asyncio.Event().wait()
+        finally:
+            marker.cancel()
+
+    monkeypatch.setattr(agent_service, "stream_research", _blocked_stream)
+
+    response = TestClient(app).post("/api/v1/ask/stream", headers=HEADERS, json=PAYLOAD)
+
+    assert response.status_code == 200
+    assert cancel_service.cancel_calls
+    assert cancel_service.cancel_calls[0] in cancel_service.registered
 
 
 def test_title_generation_failure_does_not_emit_error(stream_env):

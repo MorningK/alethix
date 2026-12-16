@@ -42,6 +42,7 @@ StopReason = Literal[
     "low_relevance",            # 检索分数低于阈值
     "budget_exceeded",          # Token 预算或总耗时超限
     "internal_error",           # 执行异常兜底
+    "cancelled",                # 用户主动取消
 ]
 
 

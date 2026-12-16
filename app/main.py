@@ -22,6 +22,7 @@ from app.core.errors import ERR_DOC_PARAM, ERR_INTERNAL, ERR_SESSION_PARAM, ApiE
 from app.core.logging import get_logger, safe_extra, setup_logging, trace_id_var, user_id_var
 from app.db import postgres, redis
 from app.services import qdrant_service
+from app.services.run_cancel_service import get_cancel_service
 
 logger = get_logger(__name__)
 
@@ -46,6 +47,9 @@ async def lifespan(app: FastAPI):
     redis.init_redis(settings.redis_url)
     qdrant_service.init_qdrant(settings)
 
+    cancel_service = get_cancel_service()
+    await cancel_service.start()
+
     try:
         await agent_runtime.init_checkpointer(settings)
     except Exception as exc:  # noqa: BLE001
@@ -67,6 +71,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    await cancel_service.stop()
     await agent_runtime.close_checkpointer()
     await postgres.close_postgres()
     await redis.close_redis()

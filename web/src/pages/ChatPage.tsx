@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Drawer, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { PanelLeft, PanelRight } from 'lucide-react';
+import { PanelLeft, PanelRight, Share2 } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { listDocuments } from '@/api/documents';
 import { ChatComposer } from '@/components/chat/ChatComposer';
 import { ChatEmptyState } from '@/components/chat/ChatEmptyState';
 import { ChatMessageList } from '@/components/chat/ChatMessageList';
 import { ResearchChain } from '@/components/chat/ResearchChain';
+import { ShareImageModal } from '@/components/chat/ShareImageModal';
 import { SessionRail } from '@/components/session/SessionRail';
 import { useAskStream } from '@/hooks/useAskStream';
 import { useSessionMessages } from '@/hooks/useSession';
@@ -41,6 +42,7 @@ export function ChatPage() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [sessionOpen, setSessionOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [scopeExpanded, setScopeExpanded] = useState(false);
   const [hiddenScopeCount, setHiddenScopeCount] = useState(0);
   const scopeListRef = useRef<HTMLDivElement>(null);
@@ -75,6 +77,7 @@ export function ChatPage() {
       reset();
       setSelectedRunId(null);
       setSelectedMessage(null);
+      setShareOpen(false);
     }
   }, [activeSessionId, reset]);
 
@@ -128,6 +131,15 @@ export function ChatPage() {
       }
     },
     [activeSessionId, queryClient, settle],
+  );
+
+  const handleEditQuestion = useCallback(
+    (question: string) => {
+      // Sender 在 running 时隐藏发送按钮；先中断当前回答，用户才能提交修改后的提问。
+      if (timelineState.running) stop();
+      setValue(question);
+    },
+    [stop, timelineState.running],
   );
 
   const handleSubmit = (question: string) => {
@@ -198,6 +210,7 @@ export function ChatPage() {
         error: timelineState.error,
         aborted: timelineState.aborted,
         selectedRunId: displayedRunId,
+        onEditQuestion: handleEditQuestion,
         onSelectRun: (runId, message) => {
           setSelectedRunId(runId);
           setSelectedMessage(message);
@@ -211,6 +224,7 @@ export function ChatPage() {
       timelineState.error,
       timelineState.aborted,
       displayedRunId,
+      handleEditQuestion,
     ],
   );
 
@@ -294,6 +308,16 @@ export function ChatPage() {
                 {scopeExpanded ? '收起' : `+${hiddenScopeCount}`}
               </Button>
             )}
+            <Button
+              size="small"
+              icon={<Share2 size={14} />}
+              className="ml-auto shrink-0"
+              disabled={!activeSessionId || timelineState.running}
+              title={timelineState.running ? '回答完成后可分享' : '分享为图片'}
+              onClick={() => setShareOpen(true)}
+            >
+              分享为图片
+            </Button>
           </div>
 
           {timelineState.error && (
@@ -404,6 +428,12 @@ export function ChatPage() {
           className="border-0 bg-transparent shadow-none"
         />
       </Drawer>
+      <ShareImageModal
+        open={shareOpen}
+        sessionId={activeSessionId ?? null}
+        title={session?.title ?? '对话分享'}
+        onClose={() => setShareOpen(false)}
+      />
     </div>
   );
 }

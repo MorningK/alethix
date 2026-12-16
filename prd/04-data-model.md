@@ -326,7 +326,7 @@ CREATE TABLE agent_runs (
     stop_reason        TEXT
         CHECK (stop_reason IN (
             'sufficient','max_iterations_reached','no_new_queries',
-            'no_new_evidence','low_relevance','budget_exceeded','internal_error')),
+            'no_new_evidence','low_relevance','budget_exceeded','internal_error','cancelled')),
 
     iteration_count    INT NOT NULL DEFAULT 0,
     retrieved_chunk_count INT NOT NULL DEFAULT 0,
